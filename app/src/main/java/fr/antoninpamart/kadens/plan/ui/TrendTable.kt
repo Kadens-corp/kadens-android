@@ -48,13 +48,13 @@ private val CELL_WIDTH = 74.dp
  * avec la fois d'avant. Toutes les lignes défilent ensemble.
  */
 @Composable
-fun EvolutionScreen(plan: Plan, week: Int, library: Library, onOpenWeek: (Int) -> Unit) {
-    val volume = remember(plan) { plan.volumeTrends() }
+fun TrendTable(plan: Plan, week: Int, library: Library, onOpenWeek: (Int) -> Unit) {
+    val volume = remember(plan, library) { plan.volumeTrends(library) }
     val exercises = remember(plan, library) { plan.exerciseTrends(library) }
     val muscles = remember(plan, library) { plan.muscleTrends(library) }
 
     if (volume.isEmpty()) {
-        Text("Remplis une semaine pour suivre son évolution.", Modifier.padding(16.dp), color = Kadens.InkMuted)
+        Hint("Remplis une semaine pour suivre son évolution.", Modifier.padding(16.dp))
         return
     }
 

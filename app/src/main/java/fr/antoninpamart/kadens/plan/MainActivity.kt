@@ -1,5 +1,7 @@
 package fr.antoninpamart.kadens.plan
 
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -7,35 +9,34 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import fr.antoninpamart.kadens.plan.model.GymSession
-import fr.antoninpamart.kadens.plan.model.RunSession
-import fr.antoninpamart.kadens.plan.model.findSession
-import fr.antoninpamart.kadens.plan.ui.AccountActions
-import fr.antoninpamart.kadens.plan.ui.AccountScreen
-import fr.antoninpamart.kadens.plan.ui.EditorActions
-import fr.antoninpamart.kadens.plan.ui.GymEditor
-import fr.antoninpamart.kadens.plan.ui.KadensTheme
-import fr.antoninpamart.kadens.plan.ui.NewPlanScreen
-import fr.antoninpamart.kadens.plan.ui.RunEditor
-import fr.antoninpamart.kadens.plan.ui.WeekActions
-import fr.antoninpamart.kadens.plan.ui.PlanScreen
+import fr.antoninpamart.kadens.plan.model.Plan
+import fr.antoninpamart.kadens.plan.model.weekOf
+import fr.antoninpamart.kadens.plan.ui.*
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     private val model: PlanViewModel by viewModels()
@@ -54,66 +55,134 @@ private fun App(model: PlanViewModel) {
     val state by model.state.collectAsStateWithLifecycle()
     val catalog by model.catalog.collectAsStateWithLifecycle()
     val account by model.account.collectAsStateWithLifecycle()
-    val undo by model.undo.collectAsStateWithLifecycle()
-    val snackbar = remember { SnackbarHostState() }
-    var creating by rememberSaveable { mutableStateOf(false) }
-    var inAccount by rememberSaveable { mutableStateOf(false) }
+    val toast by model.toast.collectAsStateWithLifecycle()
+    val outgoing by model.outgoing.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    LaunchedEffect(outgoing) { outgoing?.let { model.sent(); context.send(it) } }
 
-    LaunchedEffect(undo) {
-        val shown = undo ?: return@LaunchedEffect
-        val result = snackbar.showSnackbar(shown.message, "Annuler", duration = SnackbarDuration.Long)
-        if (result == SnackbarResult.ActionPerformed) model.undoLast() else model.undoShown(shown)
-    }
-
-    Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { insets ->
-        val ui = state ?: return@Scaffold
-        val data = catalog ?: return@Scaffold
-        val plan = ui.book.current
-        val inside = Modifier.padding(insets).consumeWindowInsets(insets).imePadding()
-
-        if (inAccount) {
-            BackHandler { inAccount = false }
-            AccountScreen(account, AccountActions({ inAccount = false }, model::connect, model::refresh, model::disconnect), inside)
-
-            return@Scaffold
+    Surface(Modifier.fillMaxSize(), color = Kadens.Paper, contentColor = Kadens.Ink) {
+        val ui = state ?: return@Surface
+        val data = catalog ?: return@Surface
+        Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+            BackHandler(ui.routes.isNotEmpty(), model::back)
+            BackHandler(ui.routes.isEmpty() && ui.tab != Tab.WEEK) { model.openTab(Tab.WEEK) }
+            Screens(ui, data, account, model)
+            toast?.let { shown -> key(shown) { ToastBar(shown, Modifier.align(Alignment.BottomCenter).padding(start = 8.dp, end = 8.dp, bottom = if (ui.routes.lastOrNull() is Route.EditSession) DOCK_HEIGHT else 68.dp), model) } }
         }
+    }
+}
 
-        if (plan == null || creating) {
-            BackHandler(enabled = plan != null) { creating = false }
-            NewPlanScreen(onCancel = if (plan == null) null else ({ creating = false })) { name, weeks ->
-                model.createPlan(name, weeks)
-                creating = false
+/** Le pavé de saisie d'une séance : un message ne le recouvre pas. */
+private val DOCK_HEIGHT = 226.dp
+
+@Composable
+private fun Screens(ui: UiState, data: Catalog, account: AccountState, model: PlanViewModel) {
+    val connected = account.email != null
+    val plan = ui.plan
+    val holder = rememberSaveableStateHolder()
+    val route = ui.routes.lastOrNull()
+    // Un écran quitté oublie ce qu'on y tapait. Sinon il se rouvre sur un autre plan avec l'ancien nom.
+    val known = remember { mutableSetOf<String>() }
+    val open = ui.routes.map { it.toString() }
+    LaunchedEffect(open) {
+        (known - open.toSet()).forEach(holder::removeState)
+        known.clear()
+        known += open
+    }
+    // Une séance se lit dans le plan ouvert, ou dans la bibliothèque.
+    fun placeOf(id: String): Pair<Plan?, Int?> = if (plan == null || ui.isSaved(id)) null to null else plan to plan.weekOf(id)
+
+    if (route == null && plan == null) {
+        NewPlanScreen(data, first = true, model)
+        return
+    }
+    if (route == null) {
+        PlanTabs(ui, plan!!, data, account, model)
+        return
+    }
+    holder.SaveableStateProvider(route.toString()) {
+        when (route) {
+            Route.Account -> AccountScreen(account, ui.book.waiting, data, model)
+            Route.Plans -> PlansScreen(ui, account, data, model)
+            Route.NewPlan -> NewPlanScreen(data, first = false, model)
+            Route.Library -> LibraryScreen(ui, data, model)
+            Route.PlanInfo -> plan?.let { PlanInfoScreen(it, data, connected, model) }
+            Route.Schedule -> plan?.let { ScheduleScreen(it, data, model) }
+            is Route.EditSession -> ui.session(route.id)?.let { session ->
+                val (within, week) = placeOf(route.id)
+                SessionScreen(session, within, week, data, model)
             }
-
-            return@Scaffold
-        }
-
-        val session = ui.editing?.let { plan.weeks[ui.week].findSession(it) }
-        if (session == null) {
-            PlanScreen(
-                ui, plan, data, connected = account.syncedAt != null,
-                WeekActions(
-                    model::openPlan, { creating = true }, model::openWeek, model::openDay, model::addSession, model::edit, model::repeatWeek,
-                    openAccount = { inAccount = true },
-                ),
-                inside,
-            )
-
-            return@Scaffold
-        }
-
-        BackHandler(onBack = model::closeEditor)
-        val actions = EditorActions(
-            close = model::closeEditor,
-            replace = model::replace,
-            move = { day -> model.move(session.id, day) },
-            copyTo = { days -> model.copyTo(session.id, days) },
-            delete = { model.delete(session.id) },
-            plannedLike = model::plannedLike,
-        )
-        when (session) {
-            is GymSession -> GymEditor(session, plan, ui.week, data, actions, inside)
-            is RunSession -> RunEditor(session, plan, ui.week, actions, inside)
+            is Route.SessionInfo -> ui.session(route.id)?.let { session ->
+                val (within, week) = placeOf(route.id)
+                SessionInfoScreen(session, within, week, ui.book.sessions.firstOrNull { it.id == route.id }, data, connected, model)
+            }
+            is Route.EditExercise -> ui.session(route.session)?.exercises?.firstOrNull { it.id == route.planned }?.let { ExerciseScreen(route.session, it, data, model) }
+            is Route.PickExercise -> ui.session(route.session)?.let { ExercisePicker(route, it, data, model) }
+            is Route.ExerciseForm -> ExerciseFormScreen(route, data, model, connected)
         }
     }
+}
+
+@Composable
+private fun PlanTabs(ui: UiState, plan: Plan, data: Catalog, account: AccountState, model: PlanViewModel) = Column(Modifier.fillMaxSize()) {
+    Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).heightIn(min = 48.dp).clickable(onClickLabel = "Changer de plan") { model.open(Route.Plans) }.padding(horizontal = 8.dp),
+            Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+        ) {
+            Text(plan.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(painterResource(R.drawable.ic_chevron_down), null, Modifier.size(18.dp))
+        }
+        if (account.email != null) TextAction(if (plan.server?.startsOn == null) "Au calendrier" else "Calendrier") { model.open(Route.Schedule) }
+        IconAction(R.drawable.ic_more, "Le plan : nom, notes, partage, suppression") { model.open(Route.PlanInfo) }
+    }
+    if (account.conflicts.isNotEmpty()) {
+        Text(
+            "Un plan a changé ici et sur le site. Choisis la version à garder.",
+            Modifier.fillMaxWidth().background(Kadens.AccentTint).clickable { model.open(Route.Plans) }.padding(horizontal = 16.dp, vertical = 12.dp),
+            style = MaterialTheme.typography.labelLarge, color = Kadens.AccentDark,
+        )
+    }
+    Box(Modifier.weight(1f)) {
+        when (ui.tab) {
+            Tab.WEEK -> WeekScreen(plan, ui.week, data, model)
+            Tab.PLAN -> PlanScreen(plan, data.library, model)
+            Tab.PROGRESS -> ProgressScreen(plan, ui.week, data, model)
+        }
+    }
+    Box(Modifier.fillMaxWidth().height(1.dp).background(Kadens.BorderStrong))
+    Row(Modifier.fillMaxWidth().height(60.dp).background(Kadens.Surface)) {
+        Tab.entries.forEach { tab ->
+            val on = tab == ui.tab
+            Column(Modifier.weight(1f).fillMaxHeight().selectable(on, role = Role.Tab) { model.openTab(tab) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.fillMaxWidth().height(3.dp).background(if (on) Kadens.Ink else Color.Transparent))
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { Text(tab.label, style = MaterialTheme.typography.titleMedium, color = if (on) Kadens.Ink else Kadens.InkMuted) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToastBar(toast: Toast, modifier: Modifier, model: PlanViewModel) {
+    LaunchedEffect(toast) { delay(if (toast.before == null) 4_000 else 7_000); model.toastShown(toast) }
+    Row(modifier.fillMaxWidth().heightIn(min = 52.dp).background(Kadens.Ink).semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
+        Text(toast.message, Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 10.dp), color = Color.White)
+        if (toast.before != null) {
+            Box(Modifier.heightIn(min = 52.dp).clickable(role = Role.Button) { model.undo(toast) }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+                Text("Annuler", style = MaterialTheme.typography.labelLarge, color = Color.White, textDecoration = TextDecoration.Underline)
+            }
+        }
+    }
+}
+
+private fun Context.send(outgoing: Outgoing) {
+    val intent = Intent(Intent.ACTION_SEND)
+    when (outgoing) {
+        is Outgoing.Link -> intent.setType("text/plain").putExtra(Intent.EXTRA_TEXT, outgoing.url).putExtra(Intent.EXTRA_SUBJECT, outgoing.title)
+        is Outgoing.Sheet -> {
+            val uri = FileProvider.getUriForFile(this, "$packageName.files", outgoing.file)
+            intent.setType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+    startActivity(Intent.createChooser(intent, null))
 }

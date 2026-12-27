@@ -1,413 +1,249 @@
 package fr.antoninpamart.kadens.plan.ui
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import fr.antoninpamart.kadens.plan.Catalog
+import fr.antoninpamart.kadens.plan.PlanViewModel
 import fr.antoninpamart.kadens.plan.R
-import fr.antoninpamart.kadens.plan.UiState
-import fr.antoninpamart.kadens.plan.model.GymSession
-import fr.antoninpamart.kadens.plan.model.Library
-import fr.antoninpamart.kadens.plan.model.Plan
-import fr.antoninpamart.kadens.plan.model.RunSession
-import fr.antoninpamart.kadens.plan.model.Session
-import fr.antoninpamart.kadens.plan.model.TargetArea
-import fr.antoninpamart.kadens.plan.model.Week
-import fr.antoninpamart.kadens.plan.model.daysTraining
-import fr.antoninpamart.kadens.plan.model.formatDuration
-import fr.antoninpamart.kadens.plan.model.formatNumber
-import fr.antoninpamart.kadens.plan.model.gymSetCount
-import fr.antoninpamart.kadens.plan.model.mainAreas
-import fr.antoninpamart.kadens.plan.model.muscleSets
-import fr.antoninpamart.kadens.plan.model.runKm
-import fr.antoninpamart.kadens.plan.model.runSecondsWithoutKm
-import fr.antoninpamart.kadens.plan.model.sessionTitle
-import fr.antoninpamart.kadens.plan.model.signed
-import fr.antoninpamart.kadens.plan.model.tonnage
+import fr.antoninpamart.kadens.plan.Route
+import fr.antoninpamart.kadens.plan.model.*
+import kotlin.math.roundToInt
 
-class WeekActions(
-    val openPlan: (String) -> Unit,
-    val newPlan: () -> Unit,
-    val openWeek: (Int) -> Unit,
-    val openDay: (Int) -> Unit,
-    val addSession: (Session) -> Unit,
-    val edit: (String) -> Unit,
-    val repeatWeek: (Int) -> Unit,
-    val openAccount: () -> Unit,
-)
+private data class OnDay(val day: Int)
+private data class OnWeek(val week: Int)
 
-/** Le plan ouvert, vu semaine par semaine ou d'un bout à l'autre. */
+/** La semaine en sept colonnes, et ce qu'elle fait au corps. */
 @Composable
-fun PlanScreen(state: UiState, plan: Plan, catalog: Catalog, connected: Boolean, actions: WeekActions, modifier: Modifier = Modifier) {
-    var evolution by rememberSaveable { mutableStateOf(false) }
-    Column(modifier.fillMaxSize()) {
-        PlanTitle(state, plan, actions)
-        Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Choice("Semaine", !evolution, Modifier.weight(1f)) { evolution = false }
-            Choice("Évolution", evolution, Modifier.weight(1f)) { evolution = true }
-        }
-        if (evolution) {
-            EvolutionScreen(plan, state.week, catalog.library) { actions.openWeek(it); evolution = false }
-        } else {
-            WeekView(state, plan, catalog, connected, actions)
-        }
-    }
-}
-
-@Composable
-private fun WeekView(state: UiState, plan: Plan, catalog: Catalog, connected: Boolean, actions: WeekActions) {
-    val week = plan.weeks[state.week]
+fun WeekScreen(plan: Plan, index: Int, catalog: Catalog, model: PlanViewModel) {
     val library = catalog.library
+    val week = plan.weeks[index]
+    val board = rememberDragBoard()
+    var adding by rememberSaveable { mutableStateOf<Int?>(null) }
     var muscle by rememberSaveable { mutableStateOf<TargetArea?>(null) }
-    val sets = remember(week, library) { muscleSets(week.sessions, library) }
-    var picking by rememberSaveable { mutableStateOf<Sport?>(null) }
+    val lit = muscle?.let { week.daysTraining(it, library) }.orEmpty()
 
-    picking?.let { sport ->
-        SessionPicker(sport, plan, catalog, { picking = null }, if (connected) null else actions.openAccount) {
-            picking = null
-            actions.addSession(it)
-        }
-    }
+    adding?.let { day -> AddSessionSheet(plan, index, day, catalog, model) { adding = null } }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-        WeekStrip(plan, state.week, actions.openWeek)
-        Spacer(Modifier.height(12.dp))
-        DayColumns(week, state.day, library, muscle?.let { week.daysTraining(it, library) }.orEmpty(), actions.openDay)
-        DayPanel(state.day, week, library, actions.edit) { picking = it }
-        HorizontalDivider(Modifier.padding(vertical = 16.dp), color = Kadens.Border)
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            BodyMap(
-                catalog.body,
-                sets,
-                Modifier.height(210.dp),
-                selected = muscle,
-                onTap = { muscle = if (it == muscle) null else it },
-            )
-            Totals(plan, state.week, sets, muscle, library, Modifier.weight(1f))
-        }
-        if (state.week < plan.weeks.lastIndex && !week.isEmpty) RepeatWeek(state.week, plan, actions.repeatWeek)
-    }
-}
-
-@Composable
-private fun PlanTitle(state: UiState, plan: Plan, actions: WeekActions) {
-    var open by remember { mutableStateOf(false) }
-    Box(Modifier.padding(horizontal = 8.dp)) {
-        Row(
-            Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Changer de plan") { open = true }.padding(8.dp).heightIn(min = 40.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                plan.name,
-                style = MaterialTheme.typography.headlineMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            Icon(painterResource(R.drawable.ic_chevron_down), null, Modifier.padding(start = 6.dp).size(20.dp), tint = Kadens.InkMuted)
-        }
-        DropdownMenu(open, onDismissRequest = { open = false }) {
-            state.book.plans.forEach {
-                DropdownMenuItem(
-                    text = { Text(it.name, fontWeight = if (it.id == plan.id) FontWeight.SemiBold else FontWeight.Normal) },
-                    onClick = { open = false; actions.openPlan(it.id) },
-                )
-            }
-            HorizontalDivider(color = Kadens.Border)
-            DropdownMenuItem(text = { Text("Nouveau plan") }, onClick = { open = false; actions.newPlan() })
-            DropdownMenuItem(text = { Text("Compte Kadens") }, onClick = { open = false; actions.openAccount() })
-        }
-    }
-}
-
-/** Le plan entier d'un coup d'œil : une case par semaine, avec son volume. */
-@Composable
-private fun WeekStrip(plan: Plan, current: Int, onOpen: (Int) -> Unit) {
-    val list = rememberLazyListState()
-    LaunchedEffect(plan.id, current) { list.animateScrollToItem((current - 1).coerceAtLeast(0)) }
-
-    LazyRow(
-        state = list,
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        itemsIndexed(plan.weeks) { i, week ->
-            val selected = i == current
-            val km = runKm(week.sessions)
-            val gym = gymSetCount(week.sessions)
-            Surface(
-                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onOpen(i) }.semantics { this.selected = selected },
-                shape = RoundedCornerShape(8.dp),
-                color = if (selected) Kadens.Ink else Kadens.Surface,
-                contentColor = if (selected) Color.White else Kadens.Ink,
-                border = BorderStroke(1.dp, if (selected) Kadens.Ink else Kadens.Border),
-            ) {
-                Column(Modifier.widthIn(min = 64.dp).padding(horizontal = 10.dp, vertical = 7.dp)) {
-                    Text("Sem. ${i + 1}", style = MaterialTheme.typography.labelMedium)
-                    val muted = if (selected) Color.White.copy(alpha = .75f) else Kadens.InkMuted
-                    Text(if (km > 0) "${formatNumber(km)} km" else "–", style = MaterialTheme.typography.labelSmall, color = muted)
-                    Text(if (gym > 0) "$gym séries" else "–", style = MaterialTheme.typography.labelSmall, color = muted)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DayColumns(week: Week, current: Int, library: Library, lit: List<Int>, onOpen: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        week.days.forEachIndexed { day, sessions -> DayColumn(day, sessions, day == current, day in lit, library) { onOpen(day) } }
-    }
-}
-
-@Composable
-private fun RowScope.DayColumn(day: Int, sessions: List<Session>, selected: Boolean, lit: Boolean, library: Library, onOpen: () -> Unit) {
-    val shape = RoundedCornerShape(8.dp)
-    val titles = sessions.joinToString(", ") { sessionTitle(it, library) }.ifEmpty { "rien" }
-    Surface(
-        modifier = Modifier.weight(1f).height(136.dp).clip(shape).clickable(onClick = onOpen).semantics {
-            this.selected = selected
-            contentDescription = "${DAY_NAMES[day]} : $titles"
-        },
-        shape = shape,
-        color = if (lit) Kadens.AccentTint else Kadens.Surface,
-        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) Kadens.Ink else Kadens.Border),
-    ) {
-        Column(Modifier.padding(3.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(
-                DAY_LETTERS[day],
-                style = MaterialTheme.typography.labelMedium,
-                color = if (selected) Kadens.Ink else Kadens.InkMuted,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-            )
-            sessions.take(2).forEach { MiniSession(it, library) }
-            if (sessions.size > 2) {
-                Text(
-                    "+${sessions.size - 2}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Kadens.InkMuted,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun MiniSession(session: Session, library: Library) {
-    val (tint, ink) = colorsOf(session)
-    Text(
-        when (session) {
-            is GymSession -> session.title.ifBlank { mainAreas(session, library).joinToString("\n") { it.short }.ifEmpty { "Muscu" } }
-            // La couleur dit déjà la course, et un nom entier ne tient pas dans une colonne.
-            is RunSession -> runKm(listOf(session)).let { km ->
-                if (km > 0) "${formatNumber(km)} km" else formatDuration(runSecondsWithoutKm(listOf(session)))
-            }
-        },
-        style = MaterialTheme.typography.titleMedium.copy(
-            fontSize = MaterialTheme.typography.labelSmall.fontSize * 1.1f,
-            lineHeight = MaterialTheme.typography.labelSmall.lineHeight,
-        ),
-        color = ink,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).background(tint).padding(horizontal = 4.dp, vertical = 5.dp),
-    )
-}
-
-fun colorsOf(session: Session): Pair<Color, Color> = when (session) {
-    is GymSession -> Kadens.GymTint to Kadens.Gym
-    is RunSession -> Kadens.RunTint to Kadens.Run
-}
-
-@Composable
-private fun DayPanel(day: Int, week: Week, library: Library, onEdit: (String) -> Unit, onAdd: (Sport) -> Unit) {
-    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(DAY_NAMES[day], style = MaterialTheme.typography.titleLarge)
-        week.days[day].forEach { session ->
-            val (_, ink) = colorsOf(session)
-            Surface(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onEdit(session.id) },
-                shape = RoundedCornerShape(10.dp),
-                color = Kadens.Surface,
-                border = BorderStroke(1.dp, Kadens.Border),
-            ) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(width = 4.dp, height = 34.dp).background(ink, RoundedCornerShape(2.dp)))
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(sessionTitle(session, library), style = MaterialTheme.typography.titleSmall)
-                        Text(detailOf(session), style = MaterialTheme.typography.bodySmall, color = Kadens.InkMuted)
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            WeekBars(plan, index, library, board, model::openWeek)
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 10.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    week.days.forEachIndexed { day, sessions ->
+                        Column(
+                            Modifier.weight(1f).fillMaxHeight().heightIn(min = 270.dp).dropTarget(board, OnDay(day))
+                                .background(if (board.over == OnDay(day)) Kadens.Track else Kadens.Surface)
+                                .border(1.dp, if (board.over == OnDay(day) || day in lit) Kadens.Ink else Kadens.Border),
+                        ) {
+                            Text(
+                                DAY_LETTERS[day], Modifier.fillMaxWidth().padding(vertical = 5.dp).semantics { contentDescription = DAY_NAMES[day] },
+                                style = MaterialTheme.typography.labelMedium, color = Kadens.InkMuted, textAlign = TextAlign.Center,
+                            )
+                            Column(Modifier.weight(1f).padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                sessions.forEach { session ->
+                                    SessionTile(
+                                        session, library,
+                                        Modifier.alpha(if (board.item == session.id || muscle != null && muscle !in muscleSets(listOf(session), library)) .3f else 1f)
+                                            .liftable(board, session.id) { target ->
+                                                when (target) {
+                                                    is OnDay -> if (target.day != day) model.changePlan("Séance déplacée au ${DAY_NAMES[target.day]}") { it.moveSession(session.id, index, target.day) }
+                                                    is OnWeek -> if (target.week != index) model.changePlan("Séance déplacée en semaine ${target.week + 1}") { it.moveSession(session.id, target.week, day) }
+                                                }
+                                            },
+                                    ) { model.open(Route.EditSession(session.id)) }
+                                }
+                            }
+                            Box(
+                                Modifier.fillMaxWidth().height(44.dp).clickable(onClickLabel = "Ajouter une séance ${DAY_NAMES[day]}") { adding = day },
+                                contentAlignment = Alignment.Center,
+                            ) { Icon(painterResource(R.drawable.ic_plus), "Ajouter une séance ${DAY_NAMES[day]}", Modifier.size(18.dp), tint = Kadens.InkMuted) }
+                        }
                     }
                 }
+                WeekLoad(plan, index, catalog, muscle) { muscle = if (it == muscle) null else it }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AddButton("Muscu", Modifier.weight(1f)) { onAdd(Sport.GYM) }
-            AddButton("Course", Modifier.weight(1f)) { onAdd(Sport.RUN) }
+        Lifted(board, plan, library)
+    }
+}
+
+/** L'ombre de la séance soulevée, sous le doigt. */
+@Composable
+private fun BoxScope.Lifted(board: DragBoard, plan: Plan, library: Library) {
+    val session = (board.item as? String)?.let(plan::findSession) ?: return
+    val density = LocalDensity.current
+    var top by remember { mutableStateOf(Offset.Zero) }
+    Box(Modifier.matchParentSize().onGloballyPositioned { top = it.boundsInRoot().topLeft }) {
+        val x = board.finger.x - top.x - with(density) { 30.dp.toPx() }
+        val y = board.finger.y - top.y - with(density) { 70.dp.toPx() }
+        SessionTile(session, library, Modifier.offset { IntOffset(x.roundToInt(), y.roundToInt()) }.width(60.dp)) {}
+    }
+}
+
+/** Un mot un peu trop long rapetisse au lieu d'être coupé (« Cours-e ») ; un mot vraiment long se coupe. */
+@Composable
+private fun TileTitle(title: String) {
+    val base = Digits.Small.copy(lineHeight = Digits.Small.fontSize, hyphens = Hyphens.Auto, localeList = LocaleList("fr"))
+    val measurer = rememberTextMeasurer()
+    var room by remember { mutableIntStateOf(0) }
+    val size = remember(title, room) {
+        if (room == 0) return@remember base.fontSize
+        val longest = title.split(" ").maxOf { measurer.measure(it, base, softWrap = false).size.width }
+        base.fontSize * (room / (longest + 1f)).coerceIn(TILE_SHRINK, 1f)
+    }
+    Text(title, Modifier.fillMaxWidth().onSizeChanged { room = it.width }, style = base.copy(fontSize = size, lineHeight = size), color = Color.White, maxLines = 4, overflow = TextOverflow.Ellipsis)
+}
+
+private const val TILE_SHRINK = .8f
+
+@Composable
+private fun SessionTile(session: Session, library: Library, modifier: Modifier, onClick: () -> Unit) {
+    val title = sessionTitle(session, library)
+    val size = sessionSize(session, library)
+    val status = when (session.calendar?.status) {
+        SessionStatus.DONE -> "faite"
+        SessionStatus.MISSED -> "ratée"
+        else -> null
+    }
+    Column(
+        modifier.fillMaxWidth().heightIn(min = 78.dp).background(Kadens.of(mainActivity(session, library))).clickable(onClickLabel = "Modifier", onClick = onClick)
+            .padding(horizontal = 3.dp, vertical = 5.dp).semantics(mergeDescendants = true) { contentDescription = listOfNotNull(title, size, status).joinToString(", ") },
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        TileTitle(title)
+        Column(Modifier.padding(top = 6.dp)) {
+            Text(size, style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1)
+            if (status != null) Text(status, style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1)
         }
     }
 }
 
-fun plural(count: Int, word: String): String = "$count $word${if (count > 1) "s" else ""}"
-
+/** Le plan entier d'un coup d'œil : deux barres par semaine, muscu et endurance. */
 @Composable
-private fun AddButton(label: String, modifier: Modifier, onClick: () -> Unit) {
-    OutlinedButton(onClick, modifier.heightIn(min = 48.dp), border = BorderStroke(1.dp, Kadens.BorderStrong)) {
-        Icon(painterResource(R.drawable.ic_plus), null, Modifier.size(18.dp), tint = Kadens.Ink)
-        Text(label, Modifier.padding(start = 6.dp), color = Kadens.Ink)
-    }
-}
-
-@Composable
-private fun Totals(plan: Plan, index: Int, sets: Map<TargetArea, Double>, muscle: TargetArea?, library: Library, modifier: Modifier) {
-    val week = plan.weeks[index]
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        RunTotal(plan, index)
-        Column {
-            Text("Muscu", style = MaterialTheme.typography.labelMedium, color = Kadens.InkMuted)
-            Text(plural(gymSetCount(week.sessions), "série"), style = MaterialTheme.typography.titleLarge)
-            GymChange(plan, index)
-        }
-        if (muscle == null) {
-            Text(
-                if (sets.isEmpty()) "Ajoute une séance pour voir les muscles travaillés." else "Touche un muscle pour voir ses jours.",
-                style = MaterialTheme.typography.bodySmall,
-                color = Kadens.InkMuted,
-            )
-        } else {
-            val days = week.daysTraining(muscle, library)
-            Column {
-                Text(muscle.label, style = MaterialTheme.typography.titleSmall)
-                Text(
-                    if (days.isEmpty()) "Pas travaillé cette semaine" else "${formatNumber(sets[muscle] ?: 0.0)} séries, ${days.joinToString(", ") { DAY_NAMES[it].lowercase() }}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Kadens.InkMuted,
-                )
-            }
+private fun WeekBars(plan: Plan, current: Int, library: Library, board: DragBoard, onOpen: (Int) -> Unit) {
+    val list = rememberLazyListState()
+    val loads = remember(plan.weeks, library) {
+        plan.weeks.map { week ->
+            gymSets(week.sessions, library).toFloat() to week.drawnEndurance(library).toFloat()
         }
     }
-}
+    val mostSets = loads.maxOf { it.first }.coerceAtLeast(1f)
+    val mostEndurance = loads.maxOf { it.second }.coerceAtLeast(1f)
+    LaunchedEffect(plan.id, current) { list.animateScrollToItem((current - 3).coerceAtLeast(0)) }
 
-/** L'écart de séries et de tonnage avec la semaine précédente. */
-@Composable
-private fun GymChange(plan: Plan, index: Int) {
-    val now = plan.weeks[index].sessions
-    val before = plan.weeks.getOrNull(index - 1)?.sessions.orEmpty()
-    val lifted = tonnage(now)
-    val sets = gymSetCount(now) - gymSetCount(before)
-    val lines = buildList {
-        if (lifted > 0) add("${formatNumber(lifted / 1000)} t soulevées")
-        if (gymSetCount(before) > 0 && gymSetCount(now) > 0) {
-            add(if (sets == 0) "Autant de séries que la semaine $index" else "${signed(sets.toDouble(), ::formatNumber)} ${if (sets in -1..1) "série" else "séries"} sur la semaine $index")
-        }
-        if (lifted > 0 && tonnage(before) > 0) add("Tonnage : ${percent(tonnage(before), lifted)}")
-    }
-    lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = Kadens.InkMuted) }
-}
-
-private fun percent(before: Double, now: Double): String {
-    val percent = Math.round((now - before) / before * 100)
-
-    return if (percent == 0L) "stable" else "${signed(percent.toDouble(), ::formatNumber)} %"
-}
-
-/** Le volume de course de la semaine, et l'écart avec la précédente. */
-@Composable
-fun RunTotal(plan: Plan, index: Int, label: String = "Course") {
-    val week = plan.weeks[index].sessions
-    val km = runKm(week)
-    val before = if (index > 0) runKm(plan.weeks[index - 1].sessions) else 0.0
-    val rest = runSecondsWithoutKm(week)
-    Column {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = Kadens.InkMuted)
-        Text("${formatNumber(km)} km", style = MaterialTheme.typography.titleLarge)
-        if (rest > 0) Text("+ ${formatDuration(rest)} sans allure", style = MaterialTheme.typography.bodySmall, color = Kadens.InkMuted)
-        if (before > 0 && km > 0) {
-            Text(
-                "${percent(before, km).replaceFirstChar { it.uppercase() }} sur la semaine $index",
-                style = MaterialTheme.typography.bodySmall,
-                color = Kadens.InkMuted,
-            )
-        }
-    }
-}
-
-@Composable
-private fun RepeatWeek(index: Int, plan: Plan, onRepeat: (Int) -> Unit) {
-    var asking by remember { mutableStateOf(false) }
-    val following = plan.weeks.lastIndex - index
-    OutlinedButton(
-        onClick = { asking = true },
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 20.dp).heightIn(min = 48.dp),
-        border = BorderStroke(1.dp, Kadens.BorderStrong),
-    ) { Text("Recopier cette semaine", color = Kadens.Ink) }
-
-    if (asking) {
-        val filled = plan.weeks.drop(index + 1).count { !it.isEmpty }
-        AlertDialog(
-            onDismissRequest = { asking = false },
-            title = { Text("Recopier la semaine ${index + 1}", style = MaterialTheme.typography.titleLarge) },
-            text = if (filled == 0) null else ({ Text("Les semaines déjà remplies sont remplacées. Tu pourras annuler.") }),
-            confirmButton = {
-                TextButton({ asking = false; onRepeat(following) }) {
-                    Text(if (following == 1) "Sur la semaine ${index + 2}" else "Sur les $following suivantes")
+    BoxWithConstraints {
+        // Huit semaines tiennent sans défiler ; au-delà, un bord coupé dit qu'il y en a d'autres.
+        val each = ((maxWidth - 16.dp) / minOf(plan.weeks.size, 8).coerceAtLeast(4)) - 3.dp
+        LazyRow(Modifier.padding(top = 4.dp), list, PaddingValues(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            itemsIndexed(plan.weeks) { i, week ->
+                val on = i == current
+                val (sets, endurance) = loads[i]
+                Column(
+                    Modifier.width(if (plan.weeks.size > 8) each - 2.dp else each).height(66.dp).dropTarget(board, OnWeek(i))
+                        .background(if (on) Kadens.Ink else if (board.over == OnWeek(i)) Kadens.Track else Color.Transparent).clickable { onOpen(i) }
+                        .semantics(mergeDescendants = true) {
+                            selected = on
+                            contentDescription = "Semaine ${i + 1}, ${plural(sets.toInt(), "série")}, ${minutes(week.sessions)} minutes"
+                        }.padding(bottom = 5.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.Bottom),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Row(Modifier.height(36.dp), Arrangement.spacedBy(3.dp), Alignment.Bottom) {
+                        Bar(sets / mostSets, if (on) Color.White else Kadens.Gym)
+                        Bar(endurance / mostEndurance, if (on) Color.White.copy(alpha = .6f) else Kadens.Run)
+                    }
+                    Text("S${i + 1}", style = Digits.Small, color = if (on) Color.White else Kadens.InkMuted)
                 }
-            },
-            dismissButton = if (following == 1) null else ({
-                TextButton({ asking = false; onRepeat(1) }) { Text("Sur la semaine ${index + 2}") }
-            }),
-        )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Bar(share: Float, color: Color) = Box(Modifier.size(9.dp, (36 * share).coerceAtLeast(2f).dp).background(color))
+
+private val BIG_MUSCLES = listOf(
+    TargetArea.CHEST, TargetArea.BACK, TargetArea.SHOULDERS, TargetArea.BICEPS, TargetArea.TRICEPS, TargetArea.ABS, TargetArea.LOWER_BACK,
+    TargetArea.QUADRICEPS, TargetArea.HAMSTRINGS, TargetArea.GLUTES, TargetArea.CALVES,
+)
+
+@Composable
+private fun WeekLoad(plan: Plan, index: Int, catalog: Catalog, muscle: TargetArea?, onMuscle: (TargetArea?) -> Unit) {
+    val library = catalog.library
+    val week = plan.weeks[index]
+    val sets = remember(week, library) { muscleSets(week.sessions, library) }
+    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 16.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        BodyMap(catalog.body, sets, Modifier.height(190.dp), muscle, onMuscle)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            if (week.isEmpty) {
+                Hint("Touche un + pour poser ta première séance.")
+                return@Column
+            }
+            val previous = plan.weeks.getOrNull(index - 1)?.sessions?.takeIf { it.isNotEmpty() }
+            fun gap(value: (List<Session>) -> Double, format: (Double) -> String): String? {
+                val gap = value(week.sessions) - value(previous ?: return null)
+
+                return if (kotlin.math.abs(gap) < .05) "comme S$index" else signed(gap, format)
+            }
+            val gym = gymSets(week.sessions, library)
+            if (gym > 0) {
+                val lifted = tonnage(week.sessions, library)
+                Total(plural(gym, "série"), listOfNotNull(gap({ gymSets(it, library).toDouble() }, ::formatNumber), if (lifted > 0) "${formatNumber(lifted / 1000)} t" else null).joinToString(", "))
+            }
+            for (activity in Activity.entries.filter { it.isEndurance }) {
+                val volume = volume(week.sessions, library, activity).ifEmpty { continue }
+                Total(volume, gap({ km(it, library, activity) }) { if (activity == Activity.SWIMMING) "${(it * 1000).roundToInt()} m" else "${formatNumber(it)} km" }, Kadens.of(activity))
+            }
+            val time = minutes(week.sessions)
+            if (time > 0) Total(formatDuration(time * 60), if (lacksPace(week.sessions)) "hors distances sans allure" else gap({ minutes(it).toDouble() }) { formatDuration(it.roundToInt() * 60) })
+            if (muscle != null) {
+                val days = week.daysTraining(muscle, library)
+                Hint(if (days.isEmpty()) "${muscle.label} : rien cette semaine" else "${muscle.label} : ${formatNumber(sets[muscle] ?: 0.0)} séries, ${days.joinToString(", ") { DAY_NAMES[it] }}", color = Kadens.Ink)
+            } else if (gym > 0) {
+                val missing = BIG_MUSCLES.filter { it !in sets }
+                Hint(if (missing.isEmpty()) "Tous les grands muscles sont travaillés." else "Pas travaillés : ${missing.joinToString(", ") { it.label.lowercase() }}.")
+            }
+            plan.sameAs(index)?.let { Hint("Identique à S${it + 1}") }
+        }
+    }
+}
+
+@Composable
+private fun Total(value: String, detail: String?, color: Color = Kadens.Ink) {
+    Column {
+        Text(value, style = if (value.length > 11) Digits.Cell else Digits.Big, color = color)
+        if (!detail.isNullOrEmpty()) Text(detail, style = MaterialTheme.typography.labelMedium, color = Kadens.InkMuted)
     }
 }

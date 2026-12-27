@@ -18,13 +18,12 @@ $json = static fn (mixed $data): string => json_encode($data, \JSON_THROW_ON_ERR
 
 $exercises = [];
 foreach (json_decode((string) file_get_contents($kadens.'/data/exercises.json'), true, 512, \JSON_THROW_ON_ERROR) as $row) {
-    if ('gym' !== $row['activity']) {
-        continue;
-    }
     $exercises[] = [
         'key' => $row['key'],
         'name' => $row['name'],
         'nameEn' => $row['nameEn'],
+        'activity' => $row['activity'],
+        'description' => $row['description'],
         'areas' => $row['targetAreas'],
         // Même règle que Exercise::getPrimaryAreas() : non précisé, tout est principal.
         'primary' => $row['primaryAreas'] ?? $row['targetAreas'],
