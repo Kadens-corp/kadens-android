@@ -464,15 +464,16 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
     // --- Les exercices -----------------------------------------------------
 
     /**
-     * L'exercice tel qu'il est prévu le plus récemment dans le plan, sinon tel
-     * qu'il a été fait la dernière fois, sinon avec des valeurs courantes.
+     * L'exercice tel que le plan le demande cette semaine, sinon tel qu'il a été fait
+     * (ou prévu) la dernière fois, sinon avec des valeurs courantes.
      */
     fun plannedLike(key: String): Planned {
         val state = _state.value
-        val planned = state?.plan?.let { plan -> plan.weeks.getOrNull(state.week)?.lift(key) ?: plan.liftBefore(state.week, key)?.second }
+        val library = _catalog.value?.library.orEmpty()
+        val planned = state?.plan?.let { plan -> plan.weeks.getOrNull(state.week)?.lift(key) ?: plan.latest(state.week, key, library) }
         if (planned != null) return planned.copy(id = newId(), linked = false, notes = "")
 
-        val exercise = _catalog.value?.library?.get(key)
+        val exercise = library[key]
         val fresh = Planned(key, (exercise?.activity ?: Activity.GYM).defaultEffort()).filled()
 
         return if (exercise?.last == null || !fresh.type.inSets) fresh else fresh.like(exercise.last)

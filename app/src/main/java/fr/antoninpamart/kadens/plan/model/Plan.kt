@@ -85,7 +85,13 @@ enum class SessionStatus {
 @Serializable
 data class OnCalendar(val date: String, val status: SessionStatus, val done: List<DoneExercise> = emptyList())
 
-/** Le réalisé d'un exercice, ramené à sa meilleure série. */
+/**
+ * Le réalisé d'un exercice : ses séries de travail une à une (`lines`), et les
+ * valeurs les plus répétées. Une sortie importée n'a que sa distance et sa durée.
+ *
+ * `rank` : la combientième fois que l'exercice est prévu dans la séance, `null` s'il
+ * a été fait en plus.
+ */
 @Serializable
 data class DoneExercise(
     val exercise: String,
@@ -94,6 +100,8 @@ data class DoneExercise(
     val weightKg: Double? = null,
     @SerialName("durationSeconds") val seconds: Int? = null,
     @SerialName("distanceMeters") val meters: Int? = null,
+    val rank: Int? = null,
+    val lines: List<SetLine> = emptyList(),
 )
 
 @Serializable
@@ -120,6 +128,7 @@ data class Session(
     /** Ouverte et pas encore remplie : elle disparaît si on la quitte ainsi. */
     val isDraft: Boolean get() = isEmpty && title.isBlank()
     val isDone: Boolean get() = calendar?.status == SessionStatus.DONE
+    val isMissed: Boolean get() = calendar?.status == SessionStatus.MISSED
 }
 
 /** Sept jours, lundi d'abord. */

@@ -131,9 +131,9 @@ private const val TILE_SHRINK = .8f
 @Composable
 private fun SessionTile(session: Session, library: Library, modifier: Modifier, onClick: () -> Unit) {
     val title = sessionTitle(session, library)
-    val size = sessionSize(session, library)
+    val size = session.shortfall(library) ?: sessionSize(session, library)
     val status = when (session.calendar?.status) {
-        SessionStatus.DONE -> "faite"
+        SessionStatus.DONE -> if (session.isLighter(library)) "allégée" else "faite"
         SessionStatus.MISSED -> "ratée"
         else -> null
     }
@@ -211,7 +211,7 @@ private fun WeekLoad(plan: Plan, index: Int, catalog: Catalog, muscle: TargetAre
                 Hint("Touche un + pour poser ta première séance.")
                 return@Column
             }
-            val previous = plan.weeks.getOrNull(index - 1)?.sessions?.takeIf { it.isNotEmpty() }
+            val previous = plan.weeks.getOrNull(index - 1)?.actual(library)?.sessions?.takeIf { it.isNotEmpty() }
             fun gap(value: (List<Session>) -> Double, format: (Double) -> String): String? {
                 val gap = value(week.sessions) - value(previous ?: return null)
 
@@ -228,6 +228,11 @@ private fun WeekLoad(plan: Plan, index: Int, catalog: Catalog, muscle: TargetAre
             }
             val time = minutes(week.sessions)
             if (time > 0) Total(formatDuration(time * 60), if (lacksPace(week.sessions)) "hors distances sans allure" else gap({ minutes(it).toDouble() }) { formatDuration(it.roundToInt() * 60) })
+            val done = remember(week, library) { week.sessions.filter { it.isDone }.map { it.actual(library) } }
+            if (done.isNotEmpty()) {
+                val parts = listOfNotNull(gymSets(done, library).takeIf { it > 0 }?.let { plural(it, "série") }) + Activity.entries.filter { it.isEndurance }.map { volume(done, library, it) }.filter { it.isNotEmpty() }
+                Hint("Déjà fait : ${parts.joinToString(", ").ifEmpty { plural(done.size, "séance") }}", color = Kadens.Ink)
+            }
             if (muscle != null) {
                 val days = week.daysTraining(muscle, library)
                 Hint(if (days.isEmpty()) "${muscle.label} : rien cette semaine" else "${muscle.label} : ${formatNumber(sets[muscle] ?: 0.0)} séries, ${days.joinToString(", ") { DAY_NAMES[it] }}", color = Kadens.Ink)

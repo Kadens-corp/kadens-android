@@ -230,7 +230,7 @@ class PlanTest {
         val now = intervals(500, 200)
         val plan = Plan("Test", listOf(Week().addSession(0, intervals(400, 200)).addSession(1, run(20_000)), Week().addSession(0, now)))
 
-        val gaps = now.exercises.map { planned -> plan.before(1, now, planned)?.let { (week, before) -> week to change(before, planned) } }
+        val gaps = now.exercises.map { planned -> plan.reference(1, now, planned, library)?.let { it.week to change(it.value, planned) } }
 
         assertEquals(listOf(0 to "+100 m", 0 to null), gaps)
     }

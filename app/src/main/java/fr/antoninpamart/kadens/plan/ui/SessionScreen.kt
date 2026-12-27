@@ -76,6 +76,9 @@ fun SessionScreen(session: Session, plan: Plan?, week: Int?, catalog: Catalog, m
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             SessionHead(session, catalog) { planned -> session.placeOf(planned)?.let { (block, _) -> pick(Spot(block.id, planned, session.exercises.first { it.id == planned }.type.cells.first())) } }
+            PastHead(session, library)
+            val back = if (plan == null || week == null || session.isDone || session.isMissed) null else plan.adoptDone(week, session, library).takeIf { new -> new.exercises.zip(session.exercises).count { (a, b) -> a != b } > 1 }
+            if (back != null) TextAction("Reprendre tout le réalisé", Modifier.padding(horizontal = 4.dp)) { model.changeSession(session.id, "Séance alignée sur ce qui a été fait") { plan!!.adoptDone(week!!, it, library) } }
             if (session.note.isNotBlank()) Hint(session.note, Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp), Kadens.Ink)
             val board = rememberDragBoard()
             session.blocks.forEach { block ->
@@ -89,6 +92,7 @@ fun SessionScreen(session: Session, plan: Plan?, week: Int?, catalog: Catalog, m
                         Modifier.dropTarget(board, Slot(block.id, i)).background(if (board.over == Slot(block.id, i)) Kadens.Track else Color.Transparent).alpha(if (board.item == planned.id) .4f else 1f),
                         Modifier.liftable(board, planned.id) { target -> if (target is Slot) change { it.moveExercise(planned.id, target.block, target.index) } },
                         { model.open(Route.EditExercise(session.id, planned.id)) },
+                        { done -> change { it.updateExercise(planned.id) { line -> line.adopt(done) } } },
                     ) { pick(Spot(block.id, planned.id, it)) }
                 }
                 if (block.exercises.isEmpty()) TextAction("Ajouter un exercice à ce bloc", Modifier.dropTarget(board, Slot(block.id, 0)).padding(horizontal = 4.dp)) { add(block.id) }
@@ -112,14 +116,33 @@ private fun Session.firstSpot(): Spot? = blocks.firstOrNull { it.exercises.isNot
 }
 
 /** Ce que demandait la semaine d'avant, sinon ce qui a été fait la dernière fois. */
-private class Before(val label: String, val planned: Planned?, val text: String)
+/** Ce qui s'écrit sous le nom d'un exercice. `value` : à quoi se compare la case réglée, `done` : ce qu'on peut reprendre. */
+private class Before(val label: String, val text: String, val gap: String?, val value: Planned?, val more: String? = null, val done: Planned? = null)
 
+private const val NO_BREAK = '\u00A0'
+
+/** Dans une séance passée, ce qui a été fait ce jour-là ; sinon, la dernière fois. */
 private fun before(plan: Plan?, week: Int?, session: Session, planned: Planned, library: Library): Before? {
     val activity = library.activityOf(planned)
-    if (plan != null && week != null) plan.before(week, session, planned)?.let { (i, old) -> return Before("S${i + 1}", old, describe(old, activity)) }
-    val last = library[planned.exerciseKey]?.last?.takeIf { planned.type.inSets } ?: return null
+    if (session.isDone) when (val outcome = session.outcomeOf(planned, library)) {
+        Outcome.Skipped -> return Before("Pas fait", "", null, null)
+        is Outcome.Done -> return Before("Fait", describeDone(outcome.planned, activity), changeAround(planned, outcome.planned, activity) ?: if (outcome.held) "comme prévu" else "− que prévu", null)
+        Outcome.Unknown -> Unit
+    }
+    val last = if (plan == null || week == null) null else plan.reference(week, session, planned, library)
+    if (last != null) {
+        val name = "S${last.week + 1}"
+        val skipped = last.skipped?.let { if (plan!!.weeks[it].sessions.any { s -> s.lineage == session.lineage && s.isMissed }) "S${it + 1} ratée" else "Pas fait en S${it + 1}" }
+        val done = last.done ?: return Before("$name prévu", describe(last.planned, activity), change(last.planned, planned, activity), last.planned, skipped)
+        val was = describe(last.planned, activity)
+        val text = describeDone(done, activity)
 
-    return Before("Fait", planned.like(last), describe(last))
+        return Before("$name fait", text, changeAround(done, planned, activity), done, listOfNotNull("prévu $was".takeIf { was != text && !(last.held && planned.type.inSets && last.planned[Field.WEIGHT] == done[Field.WEIGHT]) }, skipped).joinToString(". ").ifEmpty { null }, done)
+    }
+    val once = library[planned.exerciseKey]?.last?.takeIf { planned.type.inSets } ?: return null
+    val value = planned.like(once)
+
+    return Before("Fait le ${sayDate(once.date)}", describe(once), changeAround(value, planned, activity), value, done = value)
 }
 
 // --- L'en-tête ---------------------------------------------------------------
@@ -129,6 +152,22 @@ private fun SessionHead(session: Session, catalog: Catalog, onStep: (String) -> 
     val library = catalog.library
     if (session.isEmpty) return
     if (mainActivity(session, library).isEndurance) EnduranceHead(session, library, onStep) else MuscleHead(session, catalog)
+}
+
+/** Une séance passée dit d'abord si elle a eu lieu, et ce qui a changé. */
+@Composable
+private fun PastHead(session: Session, library: Library) {
+    val on = session.calendar ?: return
+    if (!session.isDone && !session.isMissed) return
+    val text = when {
+        session.isMissed -> "Ratée le ${sayDate(on.date)}."
+        on.done.isEmpty() -> "Faite le ${sayDate(on.date)}, sans détail."
+        else -> "Faite le ${sayDate(on.date)}" + (session.shortfall(library)?.let { " : ${it.replace("/", " sur ").replace(" sér.", " séries")}." } ?: if (session.isLighter(library)) ", plus légère que prévu." else ", tout est passé.")
+    }
+    Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp)) {
+        Text(text, style = MaterialTheme.typography.labelLarge)
+        session.extras.forEach { Hint("En plus : ${library[it.exercise]?.name ?: "un exercice"}, ${describeDone(it)}") }
+    }
 }
 
 @Composable
@@ -221,7 +260,7 @@ private fun NumberCell(text: String, label: String, chosen: Boolean, modifier: M
 @Composable
 private fun ExerciseRow(
     planned: Planned, library: Library, before: Before?, linked: Boolean, first: Boolean, last: Boolean, chosen: Field?,
-    modifier: Modifier, handle: Modifier, onOpen: () -> Unit, onPick: (Field) -> Unit,
+    modifier: Modifier, handle: Modifier, onOpen: () -> Unit, onAdopt: (Planned) -> Unit, onPick: (Field) -> Unit,
 ) {
     val exercise = library[planned.exerciseKey]
     val activity = library.activityOf(planned)
@@ -235,14 +274,14 @@ private fun ExerciseRow(
             Column(Modifier.weight(1f).then(handle).clickable(onClickLabel = "Détails", onClick = onOpen).padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp)) {
                 Text(name, style = MaterialTheme.typography.titleSmall.copy(lineHeight = MaterialTheme.typography.bodySmall.lineHeight), maxLines = 3, overflow = TextOverflow.Ellipsis)
                 if (before != null) {
-                    val gap = before.planned?.let { change(it, planned, activity) }
                     Text(
                         buildAnnotatedString {
-                            append("${before.label} : ${before.text}")
-                            if (gap != null) withStyle(SpanStyle(if (gap.startsWith("−")) Kadens.InkMuted else Kadens.Up, fontWeight = FontWeight.SemiBold)) { append(" $gap") }
+                            append(if (before.text.isEmpty()) before.label else "${before.label} : ${before.text}")
+                            if (before.gap != null) withStyle(SpanStyle(if (before.gap.startsWith("−")) Kadens.InkMuted else Kadens.Up, fontWeight = FontWeight.SemiBold)) { append("  ${before.gap.replace(' ', NO_BREAK)}") }
                         },
                         style = MaterialTheme.typography.bodySmall, color = Kadens.InkMuted,
                     )
+                    if (before.more != null) Hint(before.more)
                 }
                 val more = listOfNotNull(
                     "séries détaillées".takeIf { planned.detailed.isNotEmpty() },
@@ -251,6 +290,8 @@ private fun ExerciseRow(
                     planned.notes.takeIf { it.isNotBlank() },
                 )
                 if (more.isNotEmpty()) Hint(more.joinToString(", "))
+                // Seulement sur la ligne qu'on règle : une par exercice noierait le tableau.
+                if (chosen != null && before?.done != null && planned.adopt(before.done) != planned) TextAction("Reprendre", Modifier.offset(x = (-12).dp)) { onAdopt(before.done) }
                 if (planned.suspiciousDistance(activity)) Hint("Vérifie l'unité : ${formatMeters(planned.meters ?: 0)}, c'est beaucoup.", color = Kadens.AccentDark)
             }
             planned.type.cells.forEach { field ->
@@ -328,7 +369,7 @@ private fun SessionDock(
     Dock(
         DockValue(
             "${library[planned.exerciseKey]?.name ?: "Exercice"}, ${spot.field.label}",
-            before?.planned?.takeIf { it.type == planned.type }?.get(spot.field)?.let { "${before.label} : ${formatField(spot.field, it, activity)}" },
+            before?.value?.takeIf { it.type == planned.type }?.get(spot.field)?.let { "${before.label} : ${formatField(spot.field, it, activity)}" },
             formatFieldWithUnit(spot.field, now, activity),
             typedValue(spot.field, now, activity, planned.type),
             less = if (now != null && less != now && (less != null || optional)) ({ write(less) }) else null,

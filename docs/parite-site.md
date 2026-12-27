@@ -125,6 +125,7 @@ Inventaire fait le 27 décembre 2026 en lisant le code de `kadens`.
 - Annuler le dernier geste.
 - Fonctionner sans réseau.
 - **Alléger** une semaine : 40 % de séries ou 35 % de distance en moins.
+- **Le réalisé comme référence** : l'écart sous chaque exercice se lit contre ce qui a été fait, et la progression propose d'en repartir. Le site superpose les deux sans rien proposer.
 - **Faire progresser une course** : distance ou nombre de tours. Le site ne fait progresser que la force.
 
 ## Ce qui reste sur le site

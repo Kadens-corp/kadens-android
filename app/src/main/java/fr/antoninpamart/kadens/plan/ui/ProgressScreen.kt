@@ -49,7 +49,8 @@ private fun RampEditor(plan: Plan, catalog: Catalog, model: PlanViewModel) {
     var ramp by remember(target.id, plan.id) { mutableStateOf(plan.defaultRamp(target)) }
     // La cible a pu bouger avec le plan (semaine retirée) : la rampe ne vise que ce qui existe.
     val safe = ramp.copy(target = target, from = ramp.from.coerceIn(0, plan.weeks.lastIndex), to = ramp.to.coerceIn(0, plan.weeks.lastIndex))
-    val rows = plan.preview(safe)
+    val rows = plan.past(safe, catalog.library) + plan.preview(safe, catalog.library)
+    val restart = plan.restart(target, safe.growth, safe.step, catalog.library)?.takeIf { it.ramp.start != safe.start || it.ramp.from != safe.from }
     val changes = rows.count { it.status == RampStatus.CHANGE }
 
     Column(Modifier.fillMaxSize()) {
@@ -60,12 +61,13 @@ private fun RampEditor(plan: Plan, catalog: Catalog, model: PlanViewModel) {
             if (target.options.size > 1) {
                 ChoiceGrid(target.options, target.options.size, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) { growth, cell -> Choice(growth.label, growth == ramp.growth, cell) { ramp = plan.defaultRamp(target, growth) } }
             }
+            if (restart != null) RestartOffer(restart) { ramp = restart.ramp }
             RampBars(rows, safe) { i -> ramp = safe.copy(easy = if (i in safe.easy) safe.easy - i else safe.easy + i) }
             Hint("Touche une semaine pour en faire une décharge. La progression reprend ensuite où elle s'était arrêtée.", Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
             RampSettings(safe, plan) { ramp = it }
         }
         PrimaryButton(if (changes == 0) "Le plan suit déjà cette progression" else "Appliquer à ${plural(changes, "semaine")}", Modifier.padding(16.dp), changes > 0) {
-            model.changePlan("${target.exerciseName} : progression appliquée") { it.apply(safe) }
+            model.changePlan("${target.exerciseName} : progression appliquée") { it.apply(safe, catalog.library) }
         }
     }
     if (choosing) Sheet({ choosing = false }) {
@@ -79,6 +81,21 @@ private fun RampEditor(plan: Plan, catalog: Catalog, model: PlanViewModel) {
 
 private val Target.id: String get() = "$lineage/$exerciseKey"
 
+/** Le plan ne se recale pas tout seul : une mauvaise nuit ne doit pas le faire baisser. */
+@Composable
+private fun RestartOffer(restart: Restart, onAccept: () -> Unit) = Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).fillMaxWidth().background(Kadens.Track).padding(12.dp), Arrangement.spacedBy(8.dp)) {
+    val format = restart.ramp.growth::format
+    Hint(
+        "En S${restart.week + 1}, " + when {
+            restart.done != restart.planned -> "${format(restart.done)} faits au lieu de ${format(restart.planned)}."
+            !restart.held -> "${format(restart.done)}, mais pas toutes les séries ou répétitions prévues."
+            else -> "${format(restart.done)} faits, puis une séance ratée."
+        },
+        color = Kadens.Ink,
+    )
+    SecondaryButton("Repartir de ${format(restart.ramp.start)} en S${restart.ramp.from + 1}", onClick = onAccept)
+}
+
 @Composable
 private fun RampBars(rows: List<RampWeek>, ramp: Ramp, onToggle: (Int) -> Unit) = BoxWithConstraints(Modifier.padding(top = 16.dp)) {
     val values = rows.mapNotNull { it.after } + rows.mapNotNull { it.done }
@@ -91,20 +108,25 @@ private fun RampBars(rows: List<RampWeek>, ramp: Ramp, onToggle: (Int) -> Unit) 
             val value = row.after
             val color = Kadens.of(ramp.target.activity)
             Column(
-                Modifier.width(each.coerceAtLeast(38.dp)).fillMaxHeight().toggleable(row.easy, enabled = value != null && row.status != RampStatus.DONE) { onToggle(row.week) }
-                    .semantics(mergeDescendants = true) { contentDescription = "Semaine ${row.week + 1}, ${value?.let(ramp.growth::format) ?: "absent"}${if (row.easy) ", décharge" else ""}" },
+                Modifier.width(each.coerceAtLeast(38.dp)).fillMaxHeight().toggleable(row.easy, enabled = value != null && row.week >= ramp.from && row.status != RampStatus.DONE && row.status != RampStatus.MISSED) { onToggle(row.week) }
+                    .semantics(mergeDescendants = true) { contentDescription = "Semaine ${row.week + 1}, ${row.done?.let { "${ramp.growth.format(it)} faits, " } ?: ""}${value?.let { "${ramp.growth.format(it)} prévus" } ?: "absent"}${if (row.status == RampStatus.MISSED) ", ratée" else ""}${if (row.easy) ", décharge" else ""}" },
                 Arrangement.Bottom, Alignment.CenterHorizontally,
             ) {
-                Text(value?.let { short(ramp.growth, it) } ?: "–", style = Digits.Small.copy(fontSize = Digits.Small.fontSize * 1.15f), maxLines = 1)
-                val share = if (value == null) 0f else ((value - bottom) / (top - bottom)).toFloat().coerceIn(.04f, 1f)
-                Box(
-                    Modifier.fillMaxWidth().height((140 * share).dp).background(if (row.status == RampStatus.DONE) Kadens.BorderStrong else if (row.easy) Color.Transparent else color)
-                        .border(1.dp, if (value == null) Color.Transparent else if (row.status == RampStatus.DONE) Kadens.BorderStrong else color),
-                )
+                Text((row.done ?: value)?.let { short(ramp.growth, it) } ?: "–", style = Digits.Small.copy(fontSize = Digits.Small.fontSize * 1.15f), maxLines = 1)
+                fun height(of: Double) = (140 * ((of - bottom) / (top - bottom)).toFloat().coerceIn(.04f, 1f)).dp
+                // Plein : fait. Teinté : prévu. Vide : prévu en décharge, ou passé sans qu'on sache ce qui a été fait.
+                val past = row.status == RampStatus.DONE || row.status == RampStatus.MISSED
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+                    if (row.done != null) Box(Modifier.fillMaxWidth().height(height(row.done)).background(color))
+                    if (value != null) Box(
+                        Modifier.fillMaxWidth().height(height(value)).background(if (past || row.easy) Color.Transparent else color.copy(alpha = .28f))
+                            .border(1.dp, if (row.done != null) Kadens.Ink else if (past) Kadens.BorderStrong else color),
+                    )
+                }
                 Hint(if (row.sets > 0) "${row.sets} sér." else if (row.easy) "allégé" else " ", Modifier.padding(top = 3.dp))
                 Text("S${row.week + 1}", style = Digits.Small)
                 Text(
-                    when { row.done != null -> "fait ${short(ramp.growth, row.done)}"; row.status == RampStatus.DONE -> "faite"; row.status == RampStatus.CHANGE && row.before != null && row.before != row.after -> "au lieu de ${short(ramp.growth, row.before)}"; else -> " " },
+                    when { row.status == RampStatus.MISSED -> "ratée"; row.done != null && row.done != value && value != null -> "prévu ${short(ramp.growth, value)}"; row.done != null -> if (row.held) "fait" else "incomplet"; row.status == RampStatus.DONE -> "faite"; row.status == RampStatus.CHANGE && row.before != null && row.before != row.after -> "au lieu de ${short(ramp.growth, row.before)}"; else -> " " },
                     style = MaterialTheme.typography.labelSmall, color = Kadens.InkMuted, textAlign = TextAlign.Center, minLines = 2, maxLines = 2,
                 )
             }

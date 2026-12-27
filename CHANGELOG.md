@@ -1,6 +1,23 @@
 # Journal des versions
 
-## [1.0.0] - non publiée
+## [1.1.0] - non publiée
+
+Le réalisé devient la référence, et le plan reste le plan. Demande un site qui envoie le réalisé série par série (`calendar.done[].lines`) ; avec un site plus ancien, l'app continue de comparer au prévu.
+
+### Ajouté
+
+- Sous chaque exercice, ce qui a été fait la dernière fois, série par série, et l'écart avec ce que tu prévois. Le prévu d'origine s'affiche s'il était différent.
+- « Reprendre » ramène une ligne à ce qui a été fait, « Reprendre tout le réalisé » toute la séance. Des répétitions irrégulières ne donnent que la charge.
+- Une séance passée dit si tout est passé, ce qui manque et ce qui a été fait en plus.
+- Dans « Faire progresser », une proposition pour repartir de ce qui a vraiment été fait. Rien ne change sans ton accord.
+
+### Modifié
+
+- « Semaine par semaine » compte le réalisé des semaines passées, avec le prévu en dessous s'il en diffère.
+- Une séance ratée ne sert plus de référence et ne compte plus comme un cran de progression.
+- Un exercice ajouté arrive avec les dernières charges faites dans le plan, plus avec les dernières prévues.
+
+## [1.0.0] - 2026-12-27
 
 Tout ce que le site sait faire pour composer un plan ou une séance. Demande le site à jour : la migration `Version20261227180000` et les routes `/api/plans`, `/api/workouts` et `/api/exercises/{uuid}`.
 

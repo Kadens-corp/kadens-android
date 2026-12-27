@@ -10,6 +10,7 @@ Les plans vivent sur le téléphone et s'envoient au compte Kadens dès qu'il y 
 - **Séance** : blocs, supersets, six types d'effort, séries détaillées, repos, effort visé, consigne. La dernière fois et la semaine d'avant restent sous les yeux.
 - **Plan entier** : toutes les semaines d'un coup. Recopier, alléger, retirer, déplacer.
 - **Progression** : faire monter une charge, des répétitions, une distance ou des tours, avec l'aperçu avant d'appliquer, puis le réalisé par-dessus le prévu.
+- **Réalisé** : ce qui a été fait sert de référence à la suite, dans la séance, la progression et le tableau. Le plan, lui, ne change jamais tout seul (`model/Done.kt`).
 - **Compte** : placer au calendrier, partager par un lien, exporter en tableur, s'abonner depuis un agenda, créer ses exercices.
 - **Coaching** : les plans et les séances des athlètes suivis, avec leurs charges et leurs objectifs.
 

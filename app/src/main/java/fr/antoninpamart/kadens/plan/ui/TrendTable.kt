@@ -36,7 +36,10 @@ import androidx.compose.ui.unit.dp
 import fr.antoninpamart.kadens.plan.model.Library
 import fr.antoninpamart.kadens.plan.model.Plan
 import fr.antoninpamart.kadens.plan.model.Trend
+import fr.antoninpamart.kadens.plan.model.actual
 import fr.antoninpamart.kadens.plan.model.exerciseTrends
+import fr.antoninpamart.kadens.plan.model.isOver
+import fr.antoninpamart.kadens.plan.model.isStarted
 import fr.antoninpamart.kadens.plan.model.muscleTrends
 import fr.antoninpamart.kadens.plan.model.volumeTrends
 
@@ -45,13 +48,15 @@ private val CELL_WIDTH = 74.dp
 
 /**
  * Le plan en tableau : une colonne par semaine, et sous chaque valeur l'écart
- * avec la fois d'avant. Toutes les lignes défilent ensemble.
+ * avec la fois d'avant. Une semaine passée montre le réalisé, et le prévu s'il en
+ * diffère. Toutes les lignes défilent ensemble.
  */
 @Composable
 fun TrendTable(plan: Plan, week: Int, library: Library, onOpenWeek: (Int) -> Unit) {
-    val volume = remember(plan, library) { plan.volumeTrends(library) }
-    val exercises = remember(plan, library) { plan.exerciseTrends(library) }
-    val muscles = remember(plan, library) { plan.muscleTrends(library) }
+    val actual = remember(plan, library) { plan.actual(library) }
+    val volume = remember(plan, library) { plan.volumeTrends(library, actual) }
+    val exercises = remember(plan, library) { plan.exerciseTrends(library, actual) }
+    val muscles = remember(plan, library) { plan.muscleTrends(library, actual) }
 
     if (volume.isEmpty()) {
         Hint("Remplis une semaine pour suivre son évolution.", Modifier.padding(16.dp))
@@ -64,13 +69,11 @@ fun TrendTable(plan: Plan, week: Int, library: Library, onOpenWeek: (Int) -> Uni
 
     Column(Modifier.fillMaxSize()) {
         Line("", scroll, Modifier.background(Kadens.Paper)) {
-            plan.weeks.indices.forEach { i ->
-                Text(
-                    "Sem. ${i + 1}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (i == week) Kadens.Accent else Kadens.Ink,
-                    modifier = Modifier.width(CELL_WIDTH).clickable(onClickLabel = "Ouvrir la semaine ${i + 1}") { onOpenWeek(i) }.padding(8.dp, 14.dp),
-                )
+            plan.weeks.forEachIndexed { i, one ->
+                Column(Modifier.width(CELL_WIDTH).clickable(onClickLabel = "Ouvrir la semaine ${i + 1}") { onOpenWeek(i) }.padding(8.dp, 8.dp)) {
+                    Text("Sem. ${i + 1}", style = MaterialTheme.typography.labelLarge, color = if (i == week) Kadens.Accent else Kadens.Ink)
+                    Text(if (one.isOver) "fait" else if (one.isStarted) "en cours" else "prévu", style = MaterialTheme.typography.labelMedium, color = Kadens.InkMuted)
+                }
             }
         }
         HorizontalDivider(color = Kadens.BorderStrong)
@@ -92,7 +95,7 @@ private fun LazyListScope.section(title: String, trends: List<Trend>, scroll: Sc
             trend.cells.forEachIndexed { i, cell ->
                 Column(
                     Modifier.width(CELL_WIDTH).padding(horizontal = 8.dp, vertical = 7.dp).semantics(mergeDescendants = true) {
-                        contentDescription = "Semaine ${i + 1} : " + (cell?.let { listOfNotNull(it.value, it.change).joinToString(", ") } ?: "rien")
+                        contentDescription = "Semaine ${i + 1} : " + (cell?.let { listOfNotNull(it.value, it.change, it.planned?.let { planned -> "prévu $planned" }).joinToString(", ") } ?: "rien")
                     },
                 ) {
                     Text(
@@ -110,6 +113,7 @@ private fun LazyListScope.section(title: String, trends: List<Trend>, scroll: Sc
                             maxLines = 1,
                         )
                     }
+                    cell?.planned?.let { Text("prévu ${it.removeSuffix(" kg")}", style = MaterialTheme.typography.labelSmall, color = Kadens.InkMuted, maxLines = 1) }
                 }
             }
         }

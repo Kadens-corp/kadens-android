@@ -60,7 +60,7 @@ data class Ramp(
 const val DEFAULT_SETS_CUT = 40
 const val DEFAULT_DISTANCE_CUT = 35
 
-enum class RampStatus { CHANGE, SAME, ABSENT, DONE }
+enum class RampStatus { CHANGE, SAME, ABSENT, DONE, MISSED }
 
 /** Une semaine de l'aperçu. `sets` : les séries de l'exercice après la rampe, 0 s'il n'en a pas. */
 data class RampWeek(
@@ -72,7 +72,15 @@ data class RampWeek(
     val status: RampStatus,
     /** Ce qui a vraiment été fait, une fois la séance passée. */
     val done: Double? = null,
+    /** Fait en entier, à la charge et aux répétitions prévues. */
+    val held: Boolean = true,
 )
+
+/**
+ * D'où repartir après la dernière fois. `held` : tout ce qui était prévu est passé,
+ * la montée reprend un cran au-dessus ; sinon on refait la même chose.
+ */
+data class Restart(val week: Int, val done: Double, val planned: Double, val held: Boolean, val ramp: Ramp)
 
 fun Plan.targets(library: Library): List<Target> {
     val found = linkedMapOf<Pair<String, String>, Target>()
@@ -111,6 +119,9 @@ fun Plan.targets(library: Library): List<Target> {
     // Un exercice d'une seule semaine n'a rien à faire progresser.
     return found.values.filter { it.lastWeek > it.firstWeek }
 }
+
+/** Ni faite ni ratée : ce qu'une progression peut encore changer. */
+private fun Week.openSessionsOf(target: Target): List<Session> = sessionsOf(target).filterNot { it.isDone || it.isMissed }
 
 private fun Session.value(target: Target, growth: Growth): Double? = when (growth) {
     Growth.ROUNDS -> blocks.filter { block -> block.exercises.any { it.exerciseKey == target.exerciseKey } }.maxOfOrNull { it.rounds }?.toDouble()
@@ -157,7 +168,7 @@ private fun Growth.clean(value: Double): Double = when (this) {
 }
 
 /** Ce que l'exercice viserait chaque semaine de la rampe, sans rien écrire. */
-fun Plan.preview(ramp: Ramp): List<RampWeek> {
+fun Plan.preview(ramp: Ramp, library: Library): List<RampWeek> {
     val base = (ramp.from..ramp.to).filter { it !in easyWeeks(ramp.target) }
         .firstNotNullOfOrNull { i -> weeks[i].sessionsOf(ramp.target).maxOfOrNull { it.setsOf(ramp.target) }?.takeIf { it > 0 } } ?: 0
     var steps = -1
@@ -165,8 +176,9 @@ fun Plan.preview(ramp: Ramp): List<RampWeek> {
     return (ramp.from..ramp.to).map { i ->
         val easy = i in ramp.easy
         val sessions = weeks[i].sessionsOf(ramp.target)
-        // Une décharge ne fait pas avancer la montée : la suivante reprend où on en était.
-        if (!easy) steps++
+        val isMissed = sessions.isNotEmpty() && sessions.all { it.isMissed }
+        // Une décharge ne fait pas avancer la montée : la suivante reprend où on en était. Une séance ratée non plus.
+        if (!easy && !isMissed) steps++
         val reached = ramp.start + steps.coerceAtLeast(0) * ramp.step
         val goal = ramp.growth.clean(if (easy && ramp.growth.cutsItself) reached * (100 - ramp.cut) / 100 else reached)
         val before = sessions.mapNotNull { it.value(ramp.target, ramp.growth) }.maxOrNull()
@@ -178,38 +190,65 @@ fun Plan.preview(ramp: Ramp): List<RampWeek> {
             i in easyWeeks(ramp.target) -> base
             else -> now
         }
-        val isDone = sessions.isNotEmpty() && sessions.all { it.isDone }
+        val isDone = sessions.isNotEmpty() && !isMissed && weeks[i].openSessionsOf(ramp.target).isEmpty()
+        val isPast = isDone || isMissed
+        val outcomes = sessions.mapNotNull { it.outcome(ramp.target, ramp.growth, library) }
         RampWeek(
             week = i,
             before = before,
-            after = if (sessions.isEmpty()) null else if (isDone) before else goal,
-            sets = if (isDone) now else sets,
+            after = if (sessions.isEmpty()) null else if (isPast) before else goal,
+            sets = if (isPast) now else sets,
             easy = easy,
             status = when {
                 sessions.isEmpty() -> RampStatus.ABSENT
+                isMissed -> RampStatus.MISSED
                 isDone -> RampStatus.DONE
                 before == goal && sets == now -> RampStatus.SAME
                 else -> RampStatus.CHANGE
             },
-            done = sessions.mapNotNull { it.doneValue(ramp) }.maxOrNull(),
+            done = outcomes.maxOfOrNull { it.first },
+            held = outcomes.all { it.second },
         )
     }
 }
 
-private fun Session.doneValue(ramp: Ramp): Double? = calendar?.done?.firstOrNull { it.exercise == ramp.target.exerciseKey }?.let {
-    when (ramp.growth) {
-        Growth.WEIGHT -> it.weightKg
-        Growth.REPS -> it.reps?.toDouble()
-        Growth.SECONDS -> it.seconds?.toDouble()
-        Growth.METERS -> it.meters?.toDouble()
-        Growth.ROUNDS -> null
-    }
+/** Les semaines d'avant la rampe, telles qu'elles sont : ce qu'on a fait éclaire ce qu'on prévoit. */
+fun Plan.past(ramp: Ramp, library: Library): List<RampWeek> =
+    if (ramp.from <= ramp.target.firstWeek) emptyList()
+    else preview(ramp.copy(from = ramp.target.firstWeek, to = ramp.from - 1), library).map { row -> row.copy(after = row.before, easy = row.week in easyWeeks(ramp.target), status = if (row.status == RampStatus.CHANGE) RampStatus.SAME else row.status, sets = weeks[row.week].sessionsOf(ramp.target).maxOfOrNull { it.setsOf(ramp.target) } ?: 0) }
+
+/** La valeur faite et si tout est passé, `null` si on ne le sait pas. */
+private fun Session.outcome(target: Target, growth: Growth, library: Library): Pair<Double, Boolean>? {
+    val field = growth.field ?: return null
+    val done = exercises.filter { it.exerciseKey == target.exerciseKey }.mapNotNull { outcomeOf(it, library) as? Outcome.Done }
+    val value = done.mapNotNull { it.planned[field] }.maxOrNull() ?: return null
+
+    return value to done.all { it.held }
 }
 
-/** Écrit l'aperçu dans le plan. Les séances faites ne bougent pas. */
-fun Plan.apply(ramp: Ramp): Plan = preview(ramp).filter { it.status == RampStatus.CHANGE }.fold(this) { plan, row ->
+/**
+ * Une proposition quand le réalisé s'est écarté du plan, `null` quand tout suit. Une
+ * décharge ne compte pas : elle ferait redescendre la suite.
+ */
+fun Plan.restart(target: Target, growth: Growth, step: Double, library: Library): Restart? {
+    val easy = easyWeeks(target)
+    val last = weeks.indices.lastOrNull { i -> i !in easy && weeks[i].sessionsOf(target).any { it.isDone && it.outcome(target, growth, library) != null } } ?: return null
+    val next = (last + 1..target.lastWeek).firstOrNull { i -> i !in easy && weeks[i].openSessionsOf(target).isNotEmpty() } ?: return null
+    val sessions = weeks[last].sessionsOf(target)
+    val (done, held) = sessions.mapNotNull { it.outcome(target, growth, library) }.maxBy { it.first }
+    val planned = sessions.mapNotNull { it.value(target, growth) }.maxOrNull() ?: return null
+    val missed = (last + 1 until next).any { i -> weeks[i].sessionsOf(target).any { it.isMissed } }
+    val start = growth.clean(if (held) done + step else done)
+    val upcoming = weeks[next].openSessionsOf(target).mapNotNull { it.value(target, growth) }.maxOrNull()
+    if (held && done == planned && !missed || start == upcoming) return null
+
+    return Restart(last, done, planned, held, defaultRamp(target, growth).copy(step = step, start = start, from = next))
+}
+
+/** Écrit l'aperçu dans le plan. Les séances faites ou ratées ne bougent pas. */
+fun Plan.apply(ramp: Ramp, library: Library): Plan = preview(ramp, library).filter { it.status == RampStatus.CHANGE }.fold(this) { plan, row ->
     plan.updateWeek(row.week) { week ->
-        week.sessionsOf(ramp.target).filterNot { it.isDone }.fold(week) { days, session -> days.replaceSession(session.aimAt(ramp, row)) }
+        week.openSessionsOf(ramp.target).fold(week) { days, session -> days.replaceSession(session.aimAt(ramp, row)) }
     }
 }
 

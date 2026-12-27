@@ -64,12 +64,12 @@ private fun WeekRow(plan: Plan, i: Int, week: Week, on: Boolean, source: Boolean
             Column(
                 Modifier.weight(1f).fillMaxHeight().dropTarget(board, cell).background(if (board.over == cell) Kadens.BorderStrong else Kadens.Surface)
                     .clickable(onClickLabel = "Ouvrir") { model.openWeek(i) }
-                    .semantics(mergeDescendants = true) { contentDescription = "Semaine ${i + 1}, ${DAY_NAMES[day]} : ${sessions.joinToString(", ") { sessionTitle(it, library) }.ifEmpty { "rien" }}" },
+                    .semantics(mergeDescendants = true) { contentDescription = "Semaine ${i + 1}, ${DAY_NAMES[day]} : ${sessions.joinToString(", ") { sessionTitle(it, library) + if (it.isMissed) " ratée" else if (it.isDone) " faite" else "" }.ifEmpty { "rien" }}" },
                 verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
                 sessions.take(3).forEach { session ->
                     Box(
-                        Modifier.weight(1f).fillMaxWidth().background(Kadens.of(mainActivity(session, library)).copy(alpha = if (board.item == session.id) .3f else 1f))
+                        Modifier.weight(1f).fillMaxWidth().background(Kadens.of(mainActivity(session, library)).copy(alpha = if (board.item == session.id) .3f else if (session.isMissed) .45f else 1f))
                             .liftable(board, session.id) { target ->
                                 if (target is Cell && target != cell) model.changePlan("Séance déplacée en S${target.week + 1}, ${DAY_NAMES[target.day]}") { it.moveSession(session.id, target.week, target.day) }
                             },
@@ -82,7 +82,9 @@ private fun WeekRow(plan: Plan, i: Int, week: Week, on: Boolean, source: Boolean
         Column(Modifier.width(58.dp).fillMaxHeight().padding(end = 4.dp), Arrangement.Center, Alignment.End) {
             val sets = gymSets(week.sessions, library)
             val km = Activity.entries.filter { it.isEndurance }.sumOf { km(week.sessions, library, it) }
-            if (sets > 0) Hint("$sets sér.", color = Kadens.Ink)
+            // Une semaine finie dit ce qui a été fait ; le prévu n'est là que pour comparer.
+            val done = if (week.isOver) gymSets(week.actual(library).sessions, library) else sets
+            if (sets > 0) Hint(if (done == sets) "$sets sér." else "$done/$sets", color = Kadens.Ink)
             if (km > 0) Hint("${formatNumber(km)} km", color = Kadens.Ink)
             if (same != null) Hint("= S${same + 1}")
         }
