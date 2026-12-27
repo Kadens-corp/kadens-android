@@ -1,0 +1,130 @@
+name: Release
+
+# Un tag vX.Y.Z construit l'APK signé et le publie dans une release GitHub, où
+# TNT Store le trouve. Un tag vX.Y.Z-beta.N crée une préversion.
+#
+# La version vient de app/build.gradle.kts, versionCode compris. Ne pas le
+# remplacer par github.run_number : il repartirait à 1, sous la version déjà
+# installée, et Android refuserait la mise à jour.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      # Certificat de release, le même que Kadens Live. Une empreinte est publique.
+      CERT_SHA256: 50d967989780483b13823e72de0eeadb722fee985d767d3753521ba8a967bf50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Les tags précédents servent à comparer les versionCode.
+          fetch-depth: 0
+
+      # Tout ce qui peut échouer sans compiler échoue ici.
+      - name: Vérifier la version
+        run: |
+          if ! printf '%s' "$GITHUB_REF_NAME" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$'; then
+            echo "::error::Tag « $GITHUB_REF_NAME » hors format vX.Y.Z ou vX.Y.Z-beta.N."
+            exit 1
+          fi
+          version="${GITHUB_REF_NAME#v}"
+
+          gradle=app/build.gradle.kts
+          name="$(sed -n 's/^ *versionName = "\(.*\)".*/\1/p' "$gradle")"
+          code="$(sed -n 's/^ *versionCode = \([0-9][0-9]*\).*/\1/p' "$gradle")"
+          if [ "$name" != "$version" ]; then
+            echo "::error::Le tag annonce $version, mais versionName vaut « $name » dans $gradle."
+            exit 1
+          fi
+          if [ -z "$code" ]; then
+            echo "::error::versionCode introuvable dans $gradle."
+            exit 1
+          fi
+
+          # Android refuse une mise à jour dont le versionCode n'augmente pas.
+          for tag in $(git tag -l 'v*'); do
+            [ "$tag" = "$GITHUB_REF_NAME" ] && continue
+            previous="$(git show "$tag:$gradle" | sed -n 's/^ *versionCode = \([0-9][0-9]*\).*/\1/p')"
+            if [ "$code" -le "${previous:-0}" ]; then
+              echo "::error::versionCode $code doit dépasser celui de $tag ($previous)."
+              exit 1
+            fi
+          done
+
+          awk -v v="$version" '
+            index($0, "## [" v "]") == 1 { on = 1; next }
+            on && /^## / { exit }
+            on { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
+            echo "::error::Aucune section « ## [$version] » dans CHANGELOG.md."
+            exit 1
+          fi
+
+          echo "VERSION_NAME=$version" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
+
+      - name: Restaurer la clé
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Secret ANDROID_KEYSTORE_BASE64 absent."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Construire
+        env:
+          KADENS_RELEASE_STORE_FILE: ${{ runner.temp }}/release.jks
+          KADENS_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KADENS_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KADENS_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew testDebugUnitTest assembleRelease --console=plain
+
+      # Un APK signé par une autre clé ne pourrait pas remplacer l'app installée.
+      - name: Vérifier l'APK
+        run: |
+          apk=app/build/outputs/apk/release/app-release.apk
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+
+          certs="$("$tools/apksigner" verify --print-certs "$apk")"
+          actual="$(printf '%s\n' "$certs" | awk '/certificate SHA-256 digest/ { print $NF }' | sort -u)"
+          if [ "$actual" != "$CERT_SHA256" ]; then
+            echo "::error::APK signé par un certificat inattendu : $actual"
+            exit 1
+          fi
+
+          badging="$("$tools/aapt2" dump badging "$apk")"
+          expected="package: name='fr.antoninpamart.kadens.plan' versionCode='$VERSION_CODE' versionName='$VERSION_NAME' "
+          case "$badging" in
+            "$expected"*) ;;
+            *) echo "::error::Version inattendue dans l'APK : $(printf '%s\n' "$badging" | head -n 1)"; exit 1 ;;
+          esac
+
+          # Sans le mapping de cette version, une trace de crash est illisible.
+          mkdir dist
+          cp "$apk" "dist/kadens-plan-$VERSION_NAME.apk"
+          gzip -9 -c app/build/outputs/mapping/release/mapping.txt > "dist/mapping-$VERSION_NAME-$VERSION_CODE.txt.gz"
+
+      - name: Publier
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=(--latest)
+          case "$VERSION_NAME" in *-beta.*) flags=(--prerelease --latest=false) ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* "${flags[@]}" \
+            --title "Kadens Plan $VERSION_NAME" \
+            --notes-file "$RUNNER_TEMP/notes.md"

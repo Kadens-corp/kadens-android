@@ -4,6 +4,9 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// Donné par le workflow de release. Sans lui, l'APK de release n'est pas signé.
+val releaseStoreFile: String? = System.getenv("KADENS_RELEASE_STORE_FILE")
+
 android {
     namespace = "fr.antoninpamart.kadens.plan"
     compileSdk {
@@ -19,6 +22,17 @@ android {
         versionName = "1.1.0"
     }
 
+    signingConfigs {
+        if (releaseStoreFile != null) {
+            create("release") {
+                storeFile = file(releaseStoreFile)
+                storePassword = System.getenv("KADENS_RELEASE_STORE_PASSWORD")
+                keyAlias = System.getenv("KADENS_RELEASE_KEY_ALIAS")
+                keyPassword = System.getenv("KADENS_RELEASE_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
@@ -26,6 +40,7 @@ android {
             buildConfigField("String", "SERVER", "\"http://localhost:8000\"")
         }
         release {
+            signingConfig = signingConfigs.findByName("release")
             buildConfigField("String", "SERVER", "\"https://kadens.antoninpamart.fr\"")
             optimization {
                 enable = true

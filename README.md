@@ -47,3 +47,15 @@ php tools/import-from-kadens.php ../kadens
 ```
 
 Les silhouettes viennent de `react-native-body-highlighter` (MIT, © 2022 ELABBASSI Hicham), les icônes de Lucide (ISC), les polices de Barlow (OFL). Les textes sont dans `licenses/`.
+
+## Publier une version
+
+1. Dans `app/build.gradle.kts`, changer `versionName` et **augmenter `versionCode`**, même pour une bêta.
+2. Ajouter une section `## [X.Y.Z]` dans `CHANGELOG.md`.
+3. Une fois le tout sur `main`, pousser un tag `vX.Y.Z`, identique au `versionName`.
+
+Pour une bêta, utiliser `X.Y.Z-beta.N` aux trois endroits : la release est alors marquée « pre-release ».
+
+Le workflow `release.yml` contrôle la version, lance les tests, construit et signe l'APK, vérifie l'empreinte du certificat, puis crée la release que lit [TNT Store](https://store.antoninpamart.fr/app/Kadens-corp/kadens-android).
+
+Il utilise la clé de Kadens Live, avec quatre secrets : `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` et `ANDROID_KEY_PASSWORD`. Où trouver la clé : README de [kadens-mobile](https://github.com/Kadens-corp/kadens-mobile#signature-et-restauration-du-keystore).
