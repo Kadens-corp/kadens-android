@@ -1,14 +1,11 @@
 package fr.antoninpamart.kadens.plan.data
 
-import fr.antoninpamart.kadens.plan.model.BlockRole
+import fr.antoninpamart.kadens.plan.model.Activity
+import fr.antoninpamart.kadens.plan.model.Best
 import fr.antoninpamart.kadens.plan.model.Exercise
-import fr.antoninpamart.kadens.plan.model.GymSession
 import fr.antoninpamart.kadens.plan.model.LastTime
 import fr.antoninpamart.kadens.plan.model.Library
-import fr.antoninpamart.kadens.plan.model.PlannedExercise
-import fr.antoninpamart.kadens.plan.model.RunBlock
-import fr.antoninpamart.kadens.plan.model.RunSession
-import fr.antoninpamart.kadens.plan.model.RunStep
+import fr.antoninpamart.kadens.plan.model.PlanBook
 import fr.antoninpamart.kadens.plan.model.Session
 import fr.antoninpamart.kadens.plan.model.TargetArea
 import kotlinx.serialization.Serializable
@@ -17,23 +14,36 @@ import kotlinx.serialization.json.Json
 /** La réponse de `GET /api/planning` (`docs/api-mobile.md` §6.14 du dépôt du site). */
 @Serializable
 data class Planning(
-    val exerciseLanguage: String,
-    val bodySilhouette: String,
-    val exercises: List<ApiExercise>,
-    val workouts: List<ApiWorkout>,
+    val exerciseLanguage: String = "fr",
+    val bodySilhouette: String = "male",
+    val exercises: List<ApiExercise> = emptyList(),
+    val sessions: List<ApiSession> = emptyList(),
+    /** Les séances qui n'existent que dans un plan : on peut les reprendre, pas les modifier. */
+    val planSessions: List<ApiSession> = emptyList(),
+    val plans: List<ApiPlanRef> = emptyList(),
+    val goals: List<Goal> = emptyList(),
+    val athletes: List<Athlete> = emptyList(),
+    val heartRateZones: List<HeartZone> = emptyList(),
+    val feedUrl: String? = null,
 )
 
 @Serializable
 data class ApiExercise(
     val id: Int,
-    val key: String? = null,
+    val key: String,
     val name: String,
     val nameEn: String? = null,
-    val activity: String,
-    val targetAreas: List<TargetArea>,
-    val primaryAreas: List<TargetArea>,
-    val timesDone: Int,
+    val activity: Activity,
+    val targetAreas: List<TargetArea> = emptyList(),
+    val primaryAreas: List<TargetArea> = emptyList(),
+    val description: String? = null,
+    val videoUrl: String? = null,
+    val imageUrl: String? = null,
+    val timesDone: Int = 0,
     val last: ApiLast? = null,
+    val best: Best? = null,
+    val bestReps: Best? = null,
+    val mine: Boolean = false,
 )
 
 @Serializable
@@ -42,45 +52,55 @@ data class ApiLast(val date: String, val workingSets: Int, val sets: List<ApiSet
 @Serializable
 data class ApiSets(val count: Int, val reps: Int? = null, val weightKg: Double? = null, val durationSeconds: Int? = null)
 
+/** `offProgram` : ce qui a été ajouté à la séance la dernière fois qu'elle a été faite. */
 @Serializable
-data class ApiWorkout(val id: Int, val title: String, val timesDone: Int, val blocks: List<ApiBlock>)
-
-@Serializable
-data class ApiBlock(val role: BlockRole? = null, val rounds: Int, val steps: List<ApiStep>)
-
-@Serializable
-data class ApiStep(
-    val exerciseId: Int,
-    val sets: Int,
-    val reps: Int? = null,
-    val weightKg: Double? = null,
-    val durationSeconds: Int? = null,
-    val distanceMeters: Int? = null,
-    val paceSecondsPerKm: Int? = null,
-    val intensityZone: String? = null,
+data class ApiSession(
+    val session: Session,
+    val timesDone: Int = 0,
+    val athlete: Int? = null,
+    val revision: String = "",
+    val shareUrl: String? = null,
+    val offProgram: List<OffProgram> = emptyList(),
 )
+
+@Serializable
+data class OffProgram(val exercise: String, val sets: Int, val reps: Int? = null, val weightKg: Double? = null, val durationSeconds: Int? = null) {
+    fun asLast() = LastTime("", sets, reps, weightKg, durationSeconds)
+}
+
+@Serializable
+data class ApiPlanRef(val id: String, val name: String, val revision: String, val calendarStamp: String = "", val athlete: Int? = null)
+
+@Serializable
+data class Goal(val id: Int, val title: String, val date: String)
+
+@Serializable
+data class Athlete(val id: Int, val name: String)
+
+@Serializable
+data class HeartZone(val zone: Int, val min: Int? = null, val max: Int? = null)
 
 private val json = Json { ignoreUnknownKeys = true }
 
 fun parsePlanning(text: String): Planning = json.decodeFromString(text)
 
-private const val RUNNING = "running"
-private val ENDURANCE = setOf(RUNNING, "cycling", "swimming")
-
-/** La clé d'import est la même que celle de la bibliothèque embarquée. Un exercice perso n'en a pas. */
-private val ApiExercise.libraryKey: String get() = key ?: "id:$id"
-
-fun Planning.library(): Library = exercises.filter { it.activity !in ENDURANCE }.associate { row ->
+fun Planning.library(): Library = exercises.associate { row ->
     val english = row.nameEn.takeIf { exerciseLanguage == "en" }
-    row.libraryKey to Exercise(
-        key = row.libraryKey,
+    row.key to Exercise(
+        key = row.key,
         name = english ?: row.name,
         // L'autre langue reste cherchable.
         nameEn = if (english == null) row.nameEn else row.name,
+        activity = row.activity,
         areas = row.targetAreas,
         primary = row.primaryAreas,
+        description = row.description.orEmpty(),
+        videoUrl = row.videoUrl,
+        imageUrl = row.imageUrl,
         timesDone = row.timesDone,
         last = row.last?.summary(),
+        best = row.best ?: row.bestReps,
+        mine = row.mine,
     )
 }
 
@@ -91,57 +111,22 @@ private fun ApiLast.summary(): LastTime? {
     return LastTime(date, workingSets, usual.reps, usual.weightKg, usual.durationSeconds)
 }
 
-/** Une séance du compte, prête à poser. `leftOut` : les lignes de cardio qu'une séance de muscu ne sait pas porter. */
-class SavedSession(val session: Session, val leftOut: Int)
+/** La 0.2 désignait un exercice perso par son numéro. Il a maintenant une clé, la même partout. */
+fun PlanBook.withStableKeys(planning: Planning): PlanBook {
+    val keys = planning.exercises.associate { "id:${it.id}" to it.key }
+    if (plans.none { plan -> plan.sessions.any { session -> session.exercises.any { it.exerciseKey in keys } } }) return this
 
-/** Les séances de muscu et de course. Le vélo et la natation attendent leur éditeur. */
-fun Planning.savedSessions(): List<SavedSession> {
-    val byId = exercises.associateBy { it.id }
-
-    return workouts.mapNotNull { workout ->
-        val activities = workout.blocks.flatMap { it.steps }.mapNotNull { byId[it.exerciseId]?.activity }
-        when {
-            activities.isEmpty() -> null
-            activities.all { it == RUNNING } -> SavedSession(workout.toRun(), 0)
-            activities.all { it in ENDURANCE } -> null
-            else -> SavedSession(workout.toGym(byId), activities.count { it in ENDURANCE })
-        }
-    }
+    return copy(
+        plans = plans.map { plan ->
+            plan.copy(weeks = plan.weeks.map { week ->
+                week.copy(days = week.days.map { day ->
+                    day.map { session ->
+                        session.copy(blocks = session.blocks.map { block ->
+                            block.copy(exercises = block.exercises.map { it.copy(exerciseKey = keys[it.exerciseKey] ?: it.exerciseKey) })
+                        })
+                    }
+                })
+            })
+        },
+    )
 }
-
-private fun ApiWorkout.toRun() = RunSession(
-    title = title,
-    blocks = blocks.filter { it.steps.isNotEmpty() }.map { block ->
-        RunBlock(
-            steps = block.steps.map { step ->
-                RunStep(
-                    meters = step.distanceMeters,
-                    seconds = step.durationSeconds.takeIf { step.distanceMeters == null },
-                    pace = step.paceSecondsPerKm?.takeIf { it > 0 },
-                    zone = step.intensityZone?.removePrefix("z")?.toIntOrNull(),
-                )
-            },
-            rounds = block.rounds,
-            role = block.role ?: BlockRole.MAIN,
-        )
-    },
-)
-
-/** Les tours multiplient les séries. Un exercice présent deux fois tient sur une ligne. */
-private fun ApiWorkout.toGym(byId: Map<Int, ApiExercise>) = GymSession(
-    title = title,
-    exercises = blocks
-        .flatMap { block -> block.steps.map { block.rounds to it } }
-        .mapNotNull { (rounds, step) ->
-            val exercise = byId[step.exerciseId]?.takeIf { it.activity !in ENDURANCE } ?: return@mapNotNull null
-            PlannedExercise(
-                exerciseKey = exercise.libraryKey,
-                sets = (step.sets * rounds).coerceAtLeast(1),
-                reps = step.reps ?: 10,
-                weightKg = step.weightKg,
-                seconds = step.durationSeconds.takeIf { step.reps == null },
-            )
-        }
-        .groupBy { it.exerciseKey }
-        .map { (_, lines) -> lines.first().copy(sets = lines.sumOf { it.sets }) },
-)
