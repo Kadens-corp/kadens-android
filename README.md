@@ -46,4 +46,4 @@ Les silhouettes, et la bibliothèque qui sert avant la première connexion, vien
 php tools/import-from-kadens.php ../kadens
 ```
 
-Les silhouettes viennent de `react-native-body-highlighter` (MIT, © 2022 ELABBASSI Hicham), les icônes de Lucide (ISC).
+Les silhouettes viennent de `react-native-body-highlighter` (MIT, © 2022 ELABBASSI Hicham), les icônes de Lucide (ISC), les polices de Barlow (OFL). Les textes sont dans `licenses/`.
