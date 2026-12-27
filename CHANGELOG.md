@@ -1,6 +1,6 @@
 # Journal des versions
 
-## [1.1.0] - non publiée
+## [1.1.0] - 2026-12-27
 
 Le réalisé devient la référence, et le plan reste le plan. Demande un site qui envoie le réalisé série par série (`calendar.done[].lines`) ; avec un site plus ancien, l'app continue de comparer au prévu.
 
