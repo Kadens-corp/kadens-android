@@ -32,7 +32,7 @@ fun ProgressScreen(plan: Plan, week: Int, catalog: Catalog, model: PlanViewModel
             Choice("Semaine par semaine", table, Modifier.weight(1f)) { table = true }
             Choice("Faire progresser", !table, Modifier.weight(1f)) { table = false }
         }
-        if (table) TrendTable(plan, week, catalog.library, model::openWeek) else RampEditor(plan, catalog, model)
+        SideBySide(!table, plan, Modifier.weight(1f)) { ramp, seen -> if (ramp) RampEditor(seen, catalog, model) else TrendTable(seen, week, catalog.library, model::openWeek) }
     }
 }
 

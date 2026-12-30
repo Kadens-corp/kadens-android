@@ -80,52 +80,56 @@ private fun App(model: PlanViewModel) {
 /** Le pavé de saisie d'une séance : un message ne le recouvre pas. */
 private val DOCK_HEIGHT = 226.dp
 
+/** Où l'on est : l'écran du dessus et sa profondeur. Les onglets sont en dessous de tout, un jeu par plan. */
+private data class Place(val depth: Int, val route: Route?, val plan: String?) {
+    val key: String get() = "$depth ${route ?: plan}"
+}
+
+private val UiState.place: Place get() = routes.lastOrNull()?.let { Place(routes.size, it, null) } ?: Place(0, null, plan?.id)
+
 @Composable
 private fun Screens(ui: UiState, data: Catalog, account: AccountState, model: PlanViewModel) {
-    val connected = account.email != null
-    val plan = ui.plan
     val holder = rememberSaveableStateHolder()
-    val route = ui.routes.lastOrNull()
     // Un écran quitté oublie ce qu'on y tapait. Sinon il se rouvre sur un autre plan avec l'ancien nom.
     val known = remember { mutableSetOf<String>() }
-    val open = ui.routes.map { it.toString() }
-    LaunchedEffect(open) {
+    val open = ui.routes.mapIndexed { i, route -> Place(i + 1, route, null).key } + Place(0, null, ui.plan?.id).key
+
+    Stack(ui.place, ui, { it.depth }, onSettled = {
         (known - open.toSet()).forEach(holder::removeState)
         known.clear()
         known += open
+    }) { place, seen ->
+        holder.SaveableStateProvider(place.key) { Screen(place.route, seen, data, account, model) }
     }
+}
+
+@Composable
+private fun Screen(route: Route?, ui: UiState, data: Catalog, account: AccountState, model: PlanViewModel) {
+    val connected = account.email != null
+    val plan = ui.plan
     // Une séance se lit dans le plan ouvert, ou dans la bibliothèque.
     fun placeOf(id: String): Pair<Plan?, Int?> = if (plan == null || ui.isSaved(id)) null to null else plan to plan.weekOf(id)
 
-    if (route == null && plan == null) {
-        NewPlanScreen(data, first = true, model)
-        return
-    }
-    if (route == null) {
-        PlanTabs(ui, plan!!, data, account, model)
-        return
-    }
-    holder.SaveableStateProvider(route.toString()) {
-        when (route) {
-            Route.Account -> AccountScreen(account, ui.book.waiting, data, model)
-            Route.Plans -> PlansScreen(ui, account, data, model)
-            Route.NewPlan -> NewPlanScreen(data, first = false, model)
-            Route.Library -> LibraryScreen(ui, data, model)
-            Route.PlanInfo -> plan?.let { PlanInfoScreen(it, data, connected, model) }
-            Route.Schedule -> plan?.let { ScheduleScreen(it, data, model) }
-            is Route.EditSession -> ui.session(route.id)?.let { session ->
-                val (within, week) = placeOf(route.id)
-                SessionScreen(session, within, week, data, model)
-            }
-            is Route.SessionInfo -> ui.session(route.id)?.let { session ->
-                val (within, week) = placeOf(route.id)
-                SessionInfoScreen(session, within, week, ui.book.sessions.firstOrNull { it.id == route.id }, data, connected, model)
-            }
-            is Route.FollowSession -> ui.session(route.id)?.let { session -> plan?.let { FollowSessionScreen(session, it, ui.today, data, model) } }
-            is Route.EditExercise -> ui.session(route.session)?.exercises?.firstOrNull { it.id == route.planned }?.let { ExerciseScreen(route.session, it, data, model) }
-            is Route.PickExercise -> ui.session(route.session)?.let { ExercisePicker(route, it, data, model) }
-            is Route.ExerciseForm -> ExerciseFormScreen(route, data, model, connected)
+    when (route) {
+        null -> if (plan == null) NewPlanScreen(data, first = true, model) else PlanTabs(ui, plan, data, account, model)
+        Route.Account -> AccountScreen(account, ui.book.waiting, data, model)
+        Route.Plans -> PlansScreen(ui, account, data, model)
+        Route.NewPlan -> NewPlanScreen(data, first = false, model)
+        Route.Library -> LibraryScreen(ui, data, model)
+        Route.PlanInfo -> plan?.let { PlanInfoScreen(it, data, connected, model) }
+        Route.Schedule -> plan?.let { ScheduleScreen(it, data, model) }
+        is Route.EditSession -> ui.session(route.id)?.let { session ->
+            val (within, week) = placeOf(route.id)
+            SessionScreen(session, within, week, data, model)
         }
+        is Route.SessionInfo -> ui.session(route.id)?.let { session ->
+            val (within, week) = placeOf(route.id)
+            SessionInfoScreen(session, within, week, ui.book.sessions.firstOrNull { it.id == route.id }, data, connected, model)
+        }
+        is Route.FollowSession -> ui.session(route.id)?.let { session -> plan?.let { FollowSessionScreen(session, it, ui.today, data, model) } }
+        is Route.EditExercise -> ui.session(route.session)?.exercises?.firstOrNull { it.id == route.planned }?.let { ExerciseScreen(route.session, it, data, model) }
+        is Route.PickExercise -> ui.session(route.session)?.let { ExercisePicker(route, it, data, model) }
+        is Route.ExerciseForm -> ExerciseFormScreen(route, data, model, connected)
     }
 }
 
@@ -157,8 +161,8 @@ private fun PlanTabs(ui: UiState, plan: Plan, data: Catalog, account: AccountSta
     }
     Box(Modifier.weight(1f)) {
         when (ui.tab) {
-            Tab.WEEK -> if (following) FollowWeekScreen(plan, ui.week, ui.today, data, model) else WeekScreen(plan, ui.week, ui.today, data, model)
-            Tab.PLAN -> if (following) FollowPlanScreen(plan, ui.week, ui.today, data.library, model) else PlanScreen(plan, ui.week, ui.today, data.library, model)
+            Tab.WEEK -> SideBySide(following, ui) { follow, seen -> seen.plan?.let { if (follow) FollowWeekScreen(it, seen.week, seen.today, data, model) else WeekScreen(it, seen.week, seen.today, data, model) } }
+            Tab.PLAN -> SideBySide(following, ui) { follow, seen -> seen.plan?.let { if (follow) FollowPlanScreen(it, seen.week, seen.today, data.library, model) else PlanScreen(it, seen.week, seen.today, data.library, model) } }
             Tab.PROGRESS -> ProgressScreen(plan, ui.week, data, model)
         }
     }

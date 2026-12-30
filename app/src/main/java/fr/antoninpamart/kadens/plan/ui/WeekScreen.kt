@@ -42,7 +42,7 @@ import fr.antoninpamart.kadens.plan.model.*
 import java.time.LocalDate
 import kotlin.math.roundToInt
 
-private data class OnDay(val day: Int)
+private data class OnDay(val week: Int, val day: Int)
 private data class OnWeek(val week: Int)
 
 /** La semaine telle qu'on la demande, en sept colonnes, et ce qu'elle fait au corps. Le réalisé est dans le Suivi. */
@@ -62,39 +62,44 @@ fun WeekScreen(plan: Plan, index: Int, today: LocalDate, catalog: Catalog, model
         Column(Modifier.fillMaxSize()) {
             WeekBars(plan, index, now, library, board, onOpen = model::openWeek)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 10.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    week.days.forEachIndexed { day, sessions ->
-                        Column(
-                            Modifier.weight(1f).fillMaxHeight().heightIn(min = 270.dp).dropTarget(board, OnDay(day))
-                                .background(if (board.over == OnDay(day)) Kadens.Track else Kadens.Surface)
-                                .border(1.dp, if (board.over == OnDay(day) || day in lit) Kadens.Ink else Kadens.Border),
-                        ) {
-                            Text(
-                                DAY_LETTERS[day], Modifier.fillMaxWidth().padding(vertical = 5.dp).semantics { contentDescription = DAY_NAMES[day] },
-                                style = MaterialTheme.typography.labelMedium, color = Kadens.InkMuted, textAlign = TextAlign.Center,
-                            )
-                            Column(Modifier.weight(1f).padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                sessions.forEach { session ->
-                                    SessionTile(
-                                        session, library,
-                                        Modifier.alpha(if (board.item == session.id || muscle != null && muscle !in muscleSets(listOf(session), library)) .3f else 1f)
-                                            .liftable(board, session.id) { target ->
-                                                when (target) {
-                                                    is OnDay -> if (target.day != day) model.changePlan("Séance déplacée au ${DAY_NAMES[target.day]}") { it.moveSession(session.id, index, target.day) }
-                                                    is OnWeek -> if (target.week != index) model.changePlan("Séance déplacée en semaine ${target.week + 1}") { it.moveSession(session.id, target.week, day) }
-                                                }
-                                            },
-                                    ) { model.open(Route.EditSession(session.id)) }
+                // La semaine suivante est à droite, la précédente à gauche.
+                SideBySide(index, plan) { shown, seen ->
+                    Column {
+                        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 10.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            seen.weeks[shown].days.forEachIndexed { day, sessions ->
+                                Column(
+                                    Modifier.weight(1f).fillMaxHeight().heightIn(min = 270.dp).dropTarget(board, OnDay(shown, day))
+                                        .background(if (board.over == OnDay(shown, day)) Kadens.Track else Kadens.Surface)
+                                        .border(1.dp, if (board.over == OnDay(shown, day) || day in lit) Kadens.Ink else Kadens.Border),
+                                ) {
+                                    Text(
+                                        DAY_LETTERS[day], Modifier.fillMaxWidth().padding(vertical = 5.dp).semantics { contentDescription = DAY_NAMES[day] },
+                                        style = MaterialTheme.typography.labelMedium, color = Kadens.InkMuted, textAlign = TextAlign.Center,
+                                    )
+                                    Column(Modifier.weight(1f).padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        sessions.forEach { session ->
+                                            SessionTile(
+                                                session, library,
+                                                Modifier.alpha(if (board.item == session.id || muscle != null && muscle !in muscleSets(listOf(session), library)) .3f else 1f)
+                                                    .liftable(board, session.id) { target ->
+                                                        when (target) {
+                                                            is OnDay -> if (target.day != day) model.changePlan("Séance déplacée au ${DAY_NAMES[target.day]}") { it.moveSession(session.id, shown, target.day) }
+                                                            is OnWeek -> if (target.week != shown) model.changePlan("Séance déplacée en semaine ${target.week + 1}") { it.moveSession(session.id, target.week, day) }
+                                                        }
+                                                    },
+                                            ) { model.open(Route.EditSession(session.id)) }
+                                        }
+                                    }
+                                    Box(
+                                        Modifier.fillMaxWidth().height(44.dp).clickable(onClickLabel = "Ajouter une séance ${DAY_NAMES[day]}") { adding = day },
+                                        contentAlignment = Alignment.Center,
+                                    ) { Icon(painterResource(R.drawable.ic_plus), "Ajouter une séance ${DAY_NAMES[day]}", Modifier.size(18.dp), tint = Kadens.InkMuted) }
                                 }
                             }
-                            Box(
-                                Modifier.fillMaxWidth().height(44.dp).clickable(onClickLabel = "Ajouter une séance ${DAY_NAMES[day]}") { adding = day },
-                                contentAlignment = Alignment.Center,
-                            ) { Icon(painterResource(R.drawable.ic_plus), "Ajouter une séance ${DAY_NAMES[day]}", Modifier.size(18.dp), tint = Kadens.InkMuted) }
                         }
+                        WeekLoad(seen, shown, catalog, muscle) { muscle = if (it == muscle) null else it }
                     }
                 }
-                WeekLoad(plan, index, catalog, muscle) { muscle = if (it == muscle) null else it }
             }
         }
         Lifted(board, plan, library)
@@ -147,7 +152,7 @@ private fun SessionTile(session: Session, library: Library, modifier: Modifier, 
 /** Le plan entier d'un coup d'œil : deux barres par semaine, muscu et endurance. `follow` : la part faite en plein, le reste teinté. */
 @Composable
 fun WeekBars(plan: Plan, current: Int, now: Int?, library: Library, board: DragBoard, follow: Boolean = false, onOpen: (Int) -> Unit) {
-    val list = rememberLazyListState()
+    val list = rememberLazyListState((current - 3).coerceAtLeast(0))
     val loads = remember(plan.weeks, library) {
         plan.weeks.map { week ->
             gymSets(week.sessions, library).toFloat() to week.drawnEndurance(library).toFloat()

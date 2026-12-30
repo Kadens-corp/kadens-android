@@ -41,27 +41,30 @@ private val FollowState.back: Color? get() = if (this == FollowState.MISSED) Kad
 @Composable
 fun FollowWeekScreen(plan: Plan, index: Int, today: LocalDate, catalog: Catalog, model: PlanViewModel) = Column(Modifier.fillMaxSize()) {
     val library = catalog.library
-    val week = plan.weeks[index]
     val now = plan.weekAt(today)
     WeekBars(plan, index, now, library, rememberDragBoard(), follow = true, onOpen = model::openWeek)
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 10.dp).height(IntrinsicSize.Min), Arrangement.spacedBy(3.dp)) {
-            week.days.forEachIndexed { day, sessions ->
-                val isToday = index == now && day == today.dayOfWeek.ordinal
-                Column(Modifier.weight(1f).fillMaxHeight().heightIn(min = 226.dp).background(Kadens.Surface).border(1.dp, if (isToday) Kadens.Ink else Kadens.Border)) {
-                    Text(
-                        DAY_LETTERS[day],
-                        Modifier.fillMaxWidth().background(if (isToday) Kadens.Ink else Color.Transparent).padding(vertical = 5.dp)
-                            .semantics { contentDescription = DAY_NAMES[day] + if (isToday) ", aujourd'hui" else "" },
-                        style = MaterialTheme.typography.labelMedium, color = if (isToday) Color.White else Kadens.InkMuted, textAlign = TextAlign.Center,
-                    )
-                    Column(Modifier.padding(2.dp), Arrangement.spacedBy(3.dp)) {
-                        sessions.forEach { FollowTile(it, today, library) { model.open(Route.FollowSession(it.id)) } }
+        SideBySide(index, plan.weeks[index]) { shown, week ->
+            Column {
+                Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 10.dp).height(IntrinsicSize.Min), Arrangement.spacedBy(3.dp)) {
+                    week.days.forEachIndexed { day, sessions ->
+                        val isToday = shown == now && day == today.dayOfWeek.ordinal
+                        Column(Modifier.weight(1f).fillMaxHeight().heightIn(min = 226.dp).background(Kadens.Surface).border(1.dp, if (isToday) Kadens.Ink else Kadens.Border)) {
+                            Text(
+                                DAY_LETTERS[day],
+                                Modifier.fillMaxWidth().background(if (isToday) Kadens.Ink else Color.Transparent).padding(vertical = 5.dp)
+                                    .semantics { contentDescription = DAY_NAMES[day] + if (isToday) ", aujourd'hui" else "" },
+                                style = MaterialTheme.typography.labelMedium, color = if (isToday) Color.White else Kadens.InkMuted, textAlign = TextAlign.Center,
+                            )
+                            Column(Modifier.padding(2.dp), Arrangement.spacedBy(3.dp)) {
+                                sessions.forEach { FollowTile(it, today, library) { model.open(Route.FollowSession(it.id)) } }
+                            }
+                        }
                     }
                 }
+                FollowLoad(week, catalog)
             }
         }
-        FollowLoad(week, catalog)
     }
 }
 

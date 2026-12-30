@@ -10,12 +10,14 @@ Le plan et ce qui s'est passé ne se mélangent plus. Rien à changer sur le sit
 - Le Suivi montre la même grille en lecture seule : en plein ce qui est fait, en contour ce qui reste, en gris ce qui est raté. Une séance passée sans rien de noté affiche « à noter ».
 - Une séance ouverte depuis le Suivi montre le réalisé exercice par exercice, le prévu en petit. Sans détail noté, elle le dit au lieu de montrer une autre date. Un fractionné importé affiche son total.
 - « Ajuster la prochaine » ouvre la même séance, la prochaine fois qu'elle revient dans le plan.
+- Les déplacements se voient : un écran ouvert arrive de la droite et y repart, les semaines, « Plan » et « Suivi » glissent côte à côte. Les onglets du bas restent instantanés, et tout l'est si le téléphone coupe les animations.
 
 ### Modifié
 
 - Le Plan ne porte plus aucune marque de fait ou de raté. La dernière fois reste écrite sous chaque exercice.
 - Un plan s'ouvre sur la semaine en cours, côté Suivi : la dernière s'il est fini. Pas encore commencé, il s'ouvre sur la première, côté Plan. Sans dates, sur la dernière semaine remplie.
 - « Progression » s'ouvre sur « Semaine par semaine ».
+- Fermer une séance ramène l'écran du plan comme on l'avait laissé, au même endroit.
 - Revenir dans l'app relit le compte : une séance faite entre-temps dans Kadens Live apparaît sans relancer l'app.
 
 ## [1.1.0] - 2026-12-27
