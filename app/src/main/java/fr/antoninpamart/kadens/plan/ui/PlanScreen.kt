@@ -22,16 +22,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import fr.antoninpamart.kadens.plan.PlanViewModel
 import fr.antoninpamart.kadens.plan.model.*
+import java.time.LocalDate
 
 private data class Cell(val week: Int, val day: Int)
 
-/** Toutes les semaines d'un coup. Toucher un numéro choisit la semaine, toucher un jour l'ouvre. */
+/** Toutes les semaines telles qu'on les demande. Toucher un numéro choisit la semaine, toucher un jour l'ouvre. */
 @Composable
-fun PlanScreen(plan: Plan, library: Library, model: PlanViewModel) {
+fun PlanScreen(plan: Plan, week: Int, today: LocalDate, library: Library, model: PlanViewModel) {
     var picked by rememberSaveable(plan.id) { mutableStateOf(listOf<Int>()) }
     val chosen = picked.filter { it < plan.weeks.size }
     val board = rememberDragBoard()
-    val list = rememberLazyListState()
+    // Deux semaines au-dessus de celle qu'on regarde, pour voir d'où l'on vient.
+    val list = rememberLazyListState((week - 2).coerceAtLeast(0))
+    val now = plan.weekAt(today)
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(26.dp), Arrangement.spacedBy(2.dp), Alignment.CenterVertically) {
@@ -41,7 +44,7 @@ fun PlanScreen(plan: Plan, library: Library, model: PlanViewModel) {
         }
         LazyColumn(Modifier.weight(1f), list, PaddingValues(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             itemsIndexed(plan.weeks) { i, week ->
-                WeekRow(plan, i, week, i in chosen, chosen.firstOrNull() == i, library, board, model) { picked = if (i in chosen) chosen - i else chosen + i }
+                WeekRow(plan, i, week, i == now, i in chosen, chosen.firstOrNull() == i, library, board, model) { picked = if (i in chosen) chosen - i else chosen + i }
             }
             item {
                 TextAction("Ajouter une semaine", enabled = plan.weeks.size < Plan.MAX_WEEKS) { model.changePlan { it.addWeeks(1) } }
@@ -52,24 +55,24 @@ fun PlanScreen(plan: Plan, library: Library, model: PlanViewModel) {
 }
 
 @Composable
-private fun WeekRow(plan: Plan, i: Int, week: Week, on: Boolean, source: Boolean, library: Library, board: DragBoard, model: PlanViewModel, onPick: () -> Unit) {
+private fun WeekRow(plan: Plan, i: Int, week: Week, isNow: Boolean, on: Boolean, source: Boolean, library: Library, board: DragBoard, model: PlanViewModel, onPick: () -> Unit) {
     Row(Modifier.fillMaxWidth().height(55.dp).background(if (on) Kadens.Track else Color.Transparent), Arrangement.spacedBy(2.dp)) {
         Box(
             Modifier.width(44.dp).fillMaxHeight().background(if (source) Kadens.Ink else Kadens.Surface).border(1.dp, if (on) Kadens.Ink else Kadens.Border)
-                .toggleable(on) { onPick() }.semantics { contentDescription = "Semaine ${i + 1}" },
+                .toggleable(on) { onPick() }.semantics { contentDescription = "Semaine ${i + 1}" + if (isNow) ", en cours" else "" },
             contentAlignment = Alignment.Center,
-        ) { Text("S${i + 1}", style = Digits.Cell, color = if (source) Color.White else Kadens.Ink) }
+        ) { Text("S${i + 1}", style = Digits.Cell, color = if (source) Color.White else if (isNow) Kadens.Accent else Kadens.Ink) }
         week.days.forEachIndexed { day, sessions ->
             val cell = Cell(i, day)
             Column(
                 Modifier.weight(1f).fillMaxHeight().dropTarget(board, cell).background(if (board.over == cell) Kadens.BorderStrong else Kadens.Surface)
                     .clickable(onClickLabel = "Ouvrir") { model.openWeek(i) }
-                    .semantics(mergeDescendants = true) { contentDescription = "Semaine ${i + 1}, ${DAY_NAMES[day]} : ${sessions.joinToString(", ") { sessionTitle(it, library) + if (it.isMissed) " ratée" else if (it.isDone) " faite" else "" }.ifEmpty { "rien" }}" },
+                    .semantics(mergeDescendants = true) { contentDescription = "Semaine ${i + 1}, ${DAY_NAMES[day]} : ${sessions.joinToString(", ") { sessionTitle(it, library) }.ifEmpty { "rien" }}" },
                 verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
                 sessions.take(3).forEach { session ->
                     Box(
-                        Modifier.weight(1f).fillMaxWidth().background(Kadens.of(mainActivity(session, library)).copy(alpha = if (board.item == session.id) .3f else if (session.isMissed) .45f else 1f))
+                        Modifier.weight(1f).fillMaxWidth().background(Kadens.of(mainActivity(session, library)).copy(alpha = if (board.item == session.id) .3f else 1f))
                             .liftable(board, session.id) { target ->
                                 if (target is Cell && target != cell) model.changePlan("Séance déplacée en S${target.week + 1}, ${DAY_NAMES[target.day]}") { it.moveSession(session.id, target.week, target.day) }
                             },
@@ -82,16 +85,14 @@ private fun WeekRow(plan: Plan, i: Int, week: Week, on: Boolean, source: Boolean
         Column(Modifier.width(58.dp).fillMaxHeight().padding(end = 4.dp), Arrangement.Center, Alignment.End) {
             val sets = gymSets(week.sessions, library)
             val km = Activity.entries.filter { it.isEndurance }.sumOf { km(week.sessions, library, it) }
-            // Une semaine finie dit ce qui a été fait ; le prévu n'est là que pour comparer.
-            val done = if (week.isOver) gymSets(week.actual(library).sessions, library) else sets
-            if (sets > 0) Hint(if (done == sets) "$sets sér." else "$done/$sets", color = Kadens.Ink)
+            if (sets > 0) Hint("$sets sér.", color = Kadens.Ink)
             if (km > 0) Hint("${formatNumber(km)} km", color = Kadens.Ink)
             if (same != null) Hint("= S${same + 1}")
         }
     }
 }
 
-private fun shortSize(session: Session, library: Library): String = sessionSize(session, library).removeSuffix(" sér.").removeSuffix(" km").replace(" min", "′")
+fun shortSize(session: Session, library: Library): String = sessionSize(session, library).removeSuffix(" sér.").removeSuffix(" km").replace(" min", "′")
 
 @Composable
 private fun WeekTools(plan: Plan, chosen: List<Int>, library: Library, model: PlanViewModel, onPick: (List<Int>) -> Unit) {

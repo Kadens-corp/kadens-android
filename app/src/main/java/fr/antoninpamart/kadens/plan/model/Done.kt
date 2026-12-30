@@ -241,3 +241,55 @@ fun describeDone(done: Planned, activity: Activity): String {
         effort + (group.first().weightKg?.let { " à ${formatKg(it)} kg" } ?: "")
     }
 }
+
+// --- Le suivi ----------------------------------------------------------------
+
+/** Le réalisé a été noté, pas seulement « faite ». */
+val Session.hasDetail: Boolean get() = done.isNotEmpty()
+
+/** Les séances faites de la semaine, telles qu'elles ont eu lieu. */
+fun Week.done(library: Library): Week = Week(days.map { day -> day.filter { it.isDone }.map { it.actual(library) } })
+
+enum class FactKind { AS_PLANNED, DIFFERENT, SKIPPED, EXTRA, UNTOLD }
+
+/**
+ * Un exercice d'une séance suivie : ce qui était demandé, ce qui a été fait.
+ * `UNTOLD` : rien n'a été noté pour lui, on ne le remplace pas par une autre fois.
+ */
+data class Fact(val exercise: String, val kind: FactKind, val planned: String? = null, val done: String? = null)
+
+/** La séance exercice par exercice, dans l'ordre du plan, puis ce qui a été fait en plus. */
+fun Session.facts(library: Library): List<Fact> {
+    val seen = mutableMapOf<String, Int>()
+
+    return blocks.flatMap { block -> block.exercises.map { block.rounds.coerceAtLeast(1) to it } }.map { (rounds, planned) ->
+        val key = planned.exerciseKey
+        val rank = seen.getOrDefault(key, 0).also { seen[key] = it + 1 }
+        val activity = library.activityOf(planned)
+        val asked = (if (rounds > 1) "$rounds tours de " else "") + describe(planned, activity)
+        val outcome = if (hasDetail) outcomeOf(planned, library) else Outcome.Unknown
+        val sets = done.firstOrNull { it.exercise == key && it.rank == rank && it.lines.isNotEmpty() }
+        val asPlanned = outcome is Outcome.Done && outcome.held && changeAround(planned, outcome.planned, activity) == null && (planned.type.inSets || planned.pace == null)
+        val kind = if (asPlanned) FactKind.AS_PLANNED else FactKind.DIFFERENT
+        when {
+            sets != null -> Fact(key, kind, asked, sets.say())
+            outcome is Outcome.Done -> Fact(key, kind, asked, describeDone(outcome.planned, activity))
+            outcome == Outcome.Skipped -> Fact(key, FactKind.SKIPPED, asked)
+            else -> Fact(key, FactKind.UNTOLD, asked)
+        }
+    } + extras.map { Fact(it.exercise, FactKind.EXTRA, done = it.say()) }
+}
+
+/** Une série cochée sans valeur a quand même eu lieu. */
+private fun DoneExercise.say(): String =
+    if (lines.all { it.reps == null && it.seconds == null }) plural(lines.size, "série") + (weightKg?.let { " à ${formatKg(it)} kg" } ?: "") else describeDone(this)
+
+/** Les sorties importées qu'on ne peut pas rendre à une étape précise : un fractionné n'a que son total. */
+fun Session.totals(library: Library): List<String> {
+    val told = exercises.filter { !it.type.inSets && outcomeOf(it, library) is Outcome.Done }.map { library.activityOf(it) }.toSet()
+
+    return done.filter { it.lines.isEmpty() }.mapNotNull { total ->
+        val activity = library[total.exercise]?.activity?.takeIf { it.isEndurance && it !in told } ?: return@mapNotNull null
+        total.outing(Planned(total.exercise))?.rounded()?.let { describe(it, activity) }
+    }
+}

@@ -23,14 +23,14 @@ import fr.antoninpamart.kadens.plan.PlanViewModel
 import fr.antoninpamart.kadens.plan.model.*
 import fr.antoninpamart.kadens.plan.model.Target
 
-/** Faire monter le plan, ou le lire semaine par semaine. */
+/** Lire le plan semaine par semaine, ou le faire monter. */
 @Composable
 fun ProgressScreen(plan: Plan, week: Int, catalog: Catalog, model: PlanViewModel) {
-    var table by rememberSaveable { mutableStateOf(false) }
+    var table by rememberSaveable { mutableStateOf(true) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp), Arrangement.spacedBy(4.dp)) {
-            Choice("Faire progresser", !table, Modifier.weight(1f)) { table = false }
             Choice("Semaine par semaine", table, Modifier.weight(1f)) { table = true }
+            Choice("Faire progresser", !table, Modifier.weight(1f)) { table = false }
         }
         if (table) TrendTable(plan, week, catalog.library, model::openWeek) else RampEditor(plan, catalog, model)
     }

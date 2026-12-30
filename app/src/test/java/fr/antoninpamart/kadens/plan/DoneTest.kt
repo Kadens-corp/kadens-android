@@ -175,4 +175,52 @@ class DoneTest {
 
         assertNull(plan.restart())
     }
+
+    @Test
+    fun `le suivi dit chaque exercice, fait, pas fait ou en plus`() {
+        val facts = push.doneWith(done("bench", 80.0, 8, 8, 6, 5), done("deadlift", 100.0, 5, 5, rank = null)).facts(LIBRARY)
+
+        assertEquals(
+            listOf(
+                Fact("bench", FactKind.DIFFERENT, "4 × 8 à 80 kg", "8, 8, 6, 5 à 80 kg"),
+                Fact("pushdown", FactKind.SKIPPED, "3 × 12 à 20 kg"),
+                Fact("deadlift", FactKind.EXTRA, done = "2 × 5 à 100 kg"),
+            ),
+            facts,
+        )
+        assertEquals(FactKind.AS_PLANNED, push.doneWith(done("bench", 80.0, 8, 8, 8, 8)).facts(LIBRARY).first().kind)
+        // Plus lourd que prévu : tout est passé, mais ce n'est pas « comme prévu ».
+        assertEquals(FactKind.DIFFERENT, push.doneWith(done("bench", 85.0, 8, 8, 8, 8)).facts(LIBRARY).first().kind)
+    }
+
+    @Test
+    fun `sans detail, le suivi ne pretend rien`() {
+        for (session in listOf(push, push.doneWith(), push.missed())) {
+            assertEquals(listOf(FactKind.UNTOLD, FactKind.UNTOLD), session.facts(LIBRARY).map { it.kind })
+            assertTrue(session.facts(LIBRARY).all { it.done == null })
+        }
+    }
+
+    @Test
+    fun `le suivi montre les tours, le max de repetitions et les series sans valeur`() {
+        val circuit = Session(blocks = listOf(Block(listOf(Planned("pushdown", sets = 1, reps = 12, weightKg = 20.0)), rounds = 3), Block(listOf(Planned("bench", EffortType.AMRAP, seconds = 600)))))
+        val facts = circuit.doneWith(done("pushdown", 20.0, 12, 12, 12), done("bench", null, 20, 15)).facts(LIBRARY)
+
+        assertEquals(Fact("pushdown", FactKind.AS_PLANNED, "3 tours de 1 × 12 à 20 kg", "3 × 12 à 20 kg"), facts[0])
+        assertEquals("20, 15", facts[1].done)
+        val ticked = DoneExercise("bench", 3, rank = 0, lines = List(3) { SetLine() })
+        assertEquals("3 séries", push.doneWith(ticked).facts(LIBRARY).first().done)
+    }
+
+    @Test
+    fun `une sortie va a son etape, un fractionne garde son total`() {
+        val total = DoneExercise("run", 1, seconds = 2400, meters = 7000, rank = 0)
+        val single = run(8000).doneWith(total)
+        val steps = Session(blocks = listOf(Block(listOf(Planned("run", EffortType.DISTANCE, meters = 400), Planned("run", EffortType.DISTANCE, meters = 200)), rounds = 10))).doneWith(total)
+
+        assertEquals(Fact("run", FactKind.DIFFERENT, "8 km", "7 km à 5:43 /km"), single.facts(LIBRARY).single())
+        assertEquals(emptyList<String>(), single.totals(LIBRARY))
+        assertEquals(listOf("7 km à 5:43 /km"), steps.totals(LIBRARY))
+        assertEquals(listOf(FactKind.UNTOLD, FactKind.UNTOLD), steps.facts(LIBRARY).map { it.kind })
+    }
 }

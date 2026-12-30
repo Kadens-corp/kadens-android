@@ -21,6 +21,7 @@ import fr.antoninpamart.kadens.plan.data.loadLibrary
 import fr.antoninpamart.kadens.plan.model.*
 import java.io.File
 import java.io.IOException
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,6 +78,9 @@ sealed interface Route {
     data object Schedule : Route
     data class EditSession(val id: String) : Route
     data class SessionInfo(val id: String) : Route
+
+    /** La séance telle qu'elle a eu lieu, en lecture seule. */
+    data class FollowSession(val id: String) : Route
     data class EditExercise(val session: String, val planned: String) : Route
     data class PickExercise(val session: String, val block: String?, val replace: String? = null) : Route
 
@@ -89,8 +93,14 @@ data class UiState(
     val tab: Tab = Tab.WEEK,
     val week: Int = 0,
     val routes: List<Route> = emptyList(),
+    val today: LocalDate = LocalDate.now(),
+    /** Le Suivi plutôt que le Plan. */
+    val following: Boolean = false,
 ) {
     val plan: Plan? get() = book.current
+
+    /** Sans dates, un plan n'a rien à suivre. */
+    val canFollow: Boolean get() = plan?.server?.startsOn != null
 
     fun session(id: String): Session? = plan?.findSession(id) ?: book.sessions.firstOrNull { it.id == id }?.session
 
@@ -135,7 +145,7 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
                 _account.value = AccountState(kadens.login()?.email, kadens.syncedAt())
                 store.load().also { _catalog.value = buildCatalog(UiState(it)) }
             }
-            _state.value = UiState(book)
+            _state.value = UiState().withBook(book)
             launch {
                 _state.filterNotNull().map { it.book }.distinctUntilChanged().drop(1).collectLatest {
                     withContext(Dispatchers.IO) { store.save(it) }
@@ -341,13 +351,30 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- Se déplacer dans l'app --------------------------------------------
 
+    /** L'app revient devant : le jour a pu changer, et une séance être faite dans Kadens Live. */
+    fun wake() {
+        val before = _state.value ?: return
+        val today = LocalDate.now()
+        if (today != before.today) _state.update { state ->
+            val next = state?.copy(today = today)
+            if (next?.routes?.isEmpty() == true) next.atOpening() else next
+        }
+        val account = _account.value
+        if (account.email != null && !account.busy && System.currentTimeMillis() - (account.syncedAt ?: 0) > FRESH_FOR) refresh(quiet = true)
+    }
+
     fun open(route: Route) = _state.update { it?.copy(routes = it.routes + route) }
 
     fun openTab(tab: Tab) = _state.update { it?.copy(tab = tab, routes = emptyList()) }
 
     fun openWeek(week: Int, tab: Tab = Tab.WEEK) = _state.update { it?.copy(week = week, tab = tab) }
 
-    fun openPlan(id: String) = _state.update { it?.withBook(it.book.copy(currentId = id))?.copy(week = 0, tab = Tab.WEEK, routes = emptyList()) }
+    /** Même déjà ouvert, un plan se rouvre sur la semaine en cours. */
+    fun openPlan(id: String) = _state.update { state ->
+        state?.withBook(state.book.copy(currentId = id))?.atOpening()?.copy(tab = Tab.WEEK, routes = emptyList())
+    }
+
+    fun follow(on: Boolean) = _state.update { it?.copy(following = on) }
 
     /** Une séance de plan refermée vide n'a jamais existé. */
     fun back() = _state.update { state ->
@@ -389,7 +416,7 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
                     currentId = null,
                     deletedPlans = if (plan.server == null) state.book.deletedPlans else state.book.deletedPlans + plan.id,
                 ),
-            ).copy(routes = emptyList(), week = 0)
+            ).copy(routes = emptyList())
         }
     }
 
@@ -436,7 +463,7 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 state.withBook(state.book.withoutSession(id))
             }
-            next.copy(routes = next.routes.filterNot { it is Route.EditSession || it is Route.SessionInfo })
+            next.copy(routes = next.routes.filterNot { it is Route.EditSession || it is Route.SessionInfo || it is Route.FollowSession })
         }
     }
 
@@ -542,6 +569,7 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
                     when (route) {
                         is Route.EditSession -> undone.session(route.id) != null
                         is Route.SessionInfo -> undone.session(route.id) != null
+                        is Route.FollowSession -> undone.session(route.id) != null
                         is Route.EditExercise -> undone.session(route.session)?.exercises.orEmpty().any { it.id == route.planned }
                         else -> true
                     }
@@ -560,8 +588,21 @@ class PlanViewModel(app: Application) : AndroidViewModel(app) {
 val PlanBook.waiting: Int
     get() = exercises.size + deletedPlans.size + deletedSessions.size + plans.count { it.changed } + sessions.count { it.changed }
 
-/** Une semaine retirée ne doit pas laisser l'écran sur une semaine qui n'existe plus. */
-private fun UiState.withBook(book: PlanBook): UiState = copy(book = book, week = week.coerceAtMost((book.current?.weeks?.lastIndex ?: 0).coerceAtLeast(0)))
+/** En deçà, revenir dans l'app ne relit pas le compte. */
+private const val FRESH_FOR = 60_000L
+
+/**
+ * Un autre plan s'ouvre sur sa semaine en cours. Le même garde la semaine regardée,
+ * sauf si elle vient d'être retirée.
+ */
+private fun UiState.withBook(book: PlanBook): UiState {
+    val next = book.current ?: return copy(book = book, week = 0)
+
+    return if (next.id == plan?.id) copy(book = book, week = week.coerceAtMost(next.weeks.lastIndex)) else copy(book = book).atOpening()
+}
+
+/** Un plan commencé s'ouvre sur son suivi, les autres sur ce qu'il reste à écrire. */
+private fun UiState.atOpening(): UiState = copy(week = plan?.openingWeek(today) ?: 0, following = plan?.hasStarted(today) == true)
 
 private fun UiState.withPlan(change: (Plan) -> Plan): UiState {
     val plan = plan ?: return this

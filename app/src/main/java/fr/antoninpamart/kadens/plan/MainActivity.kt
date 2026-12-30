@@ -48,6 +48,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(SystemBarStyle.light(clear, clear), SystemBarStyle.light(clear, clear))
         setContent { KadensTheme { App(model) } }
     }
+
+    override fun onStart() {
+        super.onStart()
+        model.wake()
+    }
 }
 
 @Composable
@@ -116,6 +121,7 @@ private fun Screens(ui: UiState, data: Catalog, account: AccountState, model: Pl
                 val (within, week) = placeOf(route.id)
                 SessionInfoScreen(session, within, week, ui.book.sessions.firstOrNull { it.id == route.id }, data, connected, model)
             }
+            is Route.FollowSession -> ui.session(route.id)?.let { session -> plan?.let { FollowSessionScreen(session, it, ui.today, data, model) } }
             is Route.EditExercise -> ui.session(route.session)?.exercises?.firstOrNull { it.id == route.planned }?.let { ExerciseScreen(route.session, it, data, model) }
             is Route.PickExercise -> ui.session(route.session)?.let { ExercisePicker(route, it, data, model) }
             is Route.ExerciseForm -> ExerciseFormScreen(route, data, model, connected)
@@ -143,10 +149,16 @@ private fun PlanTabs(ui: UiState, plan: Plan, data: Catalog, account: AccountSta
             style = MaterialTheme.typography.labelLarge, color = Kadens.AccentDark,
         )
     }
+    val following = ui.following && ui.canFollow
+    // Ce que je demande, ce qui s'est passé : deux questions, jamais mélangées dans la même grille.
+    if (ui.canFollow && ui.tab != Tab.PROGRESS) Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp), Arrangement.spacedBy(4.dp)) {
+        Choice("Plan", !following, Modifier.weight(1f), height = 40.dp) { model.follow(false) }
+        Choice("Suivi", following, Modifier.weight(1f), height = 40.dp) { model.follow(true) }
+    }
     Box(Modifier.weight(1f)) {
         when (ui.tab) {
-            Tab.WEEK -> WeekScreen(plan, ui.week, data, model)
-            Tab.PLAN -> PlanScreen(plan, data.library, model)
+            Tab.WEEK -> if (following) FollowWeekScreen(plan, ui.week, ui.today, data, model) else WeekScreen(plan, ui.week, ui.today, data, model)
+            Tab.PLAN -> if (following) FollowPlanScreen(plan, ui.week, ui.today, data.library, model) else PlanScreen(plan, ui.week, ui.today, data.library, model)
             Tab.PROGRESS -> ProgressScreen(plan, ui.week, data, model)
         }
     }

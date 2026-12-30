@@ -1,5 +1,23 @@
 # Journal des versions
 
+## [Non publié]
+
+Le plan et ce qui s'est passé ne se mélangent plus. Rien à changer sur le site.
+
+### Ajouté
+
+- Un plan au calendrier a deux vues, « Plan » et « Suivi », dans Semaine et dans Plan entier. Un plan sans dates n'a pas de suivi.
+- Le Suivi montre la même grille en lecture seule : en plein ce qui est fait, en contour ce qui reste, en gris ce qui est raté. Une séance passée sans rien de noté affiche « à noter ».
+- Une séance ouverte depuis le Suivi montre le réalisé exercice par exercice, le prévu en petit. Sans détail noté, elle le dit au lieu de montrer une autre date. Un fractionné importé affiche son total.
+- « Ajuster la prochaine » ouvre la même séance, la prochaine fois qu'elle revient dans le plan.
+
+### Modifié
+
+- Le Plan ne porte plus aucune marque de fait ou de raté. La dernière fois reste écrite sous chaque exercice.
+- Un plan s'ouvre sur la semaine en cours, côté Suivi : la dernière s'il est fini. Pas encore commencé, il s'ouvre sur la première, côté Plan. Sans dates, sur la dernière semaine remplie.
+- « Progression » s'ouvre sur « Semaine par semaine ».
+- Revenir dans l'app relit le compte : une séance faite entre-temps dans Kadens Live apparaît sans relancer l'app.
+
 ## [1.1.0] - 2026-12-27
 
 Le réalisé devient la référence, et le plan reste le plan. Demande un site qui envoie le réalisé série par série (`calendar.done[].lines`) ; avec un site plus ancien, l'app continue de comparer au prévu.

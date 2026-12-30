@@ -76,7 +76,7 @@ fun SessionScreen(session: Session, plan: Plan?, week: Int?, catalog: Catalog, m
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             SessionHead(session, catalog) { planned -> session.placeOf(planned)?.let { (block, _) -> pick(Spot(block.id, planned, session.exercises.first { it.id == planned }.type.cells.first())) } }
-            PastHead(session, library)
+            PastHead(session) { model.open(Route.FollowSession(session.id)) }
             val back = if (plan == null || week == null || session.isDone || session.isMissed) null else plan.adoptDone(week, session, library).takeIf { new -> new.exercises.zip(session.exercises).count { (a, b) -> a != b } > 1 }
             if (back != null) TextAction("Reprendre tout le réalisé", Modifier.padding(horizontal = 4.dp)) { model.changeSession(session.id, "Séance alignée sur ce qui a été fait") { plan!!.adoptDone(week!!, it, library) } }
             if (session.note.isNotBlank()) Hint(session.note, Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp), Kadens.Ink)
@@ -121,14 +121,9 @@ private class Before(val label: String, val text: String, val gap: String?, val 
 
 private const val NO_BREAK = '\u00A0'
 
-/** Dans une séance passée, ce qui a été fait ce jour-là ; sinon, la dernière fois. */
+/** La fois d'avant, pour programmer sans changer d'écran. Une séance passée ne se recale plus. */
 private fun before(plan: Plan?, week: Int?, session: Session, planned: Planned, library: Library): Before? {
     val activity = library.activityOf(planned)
-    if (session.isDone) when (val outcome = session.outcomeOf(planned, library)) {
-        Outcome.Skipped -> return Before("Pas fait", "", null, null)
-        is Outcome.Done -> return Before("Fait", describeDone(outcome.planned, activity), changeAround(planned, outcome.planned, activity) ?: if (outcome.held) "comme prévu" else "− que prévu", null)
-        Outcome.Unknown -> Unit
-    }
     val last = if (plan == null || week == null) null else plan.reference(week, session, planned, library)
     if (last != null) {
         val name = "S${last.week + 1}"
@@ -137,7 +132,7 @@ private fun before(plan: Plan?, week: Int?, session: Session, planned: Planned, 
         val was = describe(last.planned, activity)
         val text = describeDone(done, activity)
 
-        return Before("$name fait", text, changeAround(done, planned, activity), done, listOfNotNull("prévu $was".takeIf { was != text && !(last.held && planned.type.inSets && last.planned[Field.WEIGHT] == done[Field.WEIGHT]) }, skipped).joinToString(". ").ifEmpty { null }, done)
+        return Before("$name fait", text, changeAround(done, planned, activity), done, listOfNotNull("prévu $was".takeIf { was != text && !(last.held && planned.type.inSets && last.planned[Field.WEIGHT] == done[Field.WEIGHT]) }, skipped).joinToString(". ").ifEmpty { null }, done.takeIf { !session.isDone && !session.isMissed })
     }
     val once = library[planned.exerciseKey]?.last?.takeIf { planned.type.inSets } ?: return null
     val value = planned.like(once)
@@ -154,20 +149,12 @@ private fun SessionHead(session: Session, catalog: Catalog, onStep: (String) -> 
     if (mainActivity(session, library).isEndurance) EnduranceHead(session, library, onStep) else MuscleHead(session, catalog)
 }
 
-/** Une séance passée dit d'abord si elle a eu lieu, et ce qui a changé. */
+/** Ici on lit le plan. Ce qui a été fait ce jour-là s'ouvre à côté, sans se mélanger à la saisie. */
 @Composable
-private fun PastHead(session: Session, library: Library) {
+private fun PastHead(session: Session, onOpen: () -> Unit) {
     val on = session.calendar ?: return
     if (!session.isDone && !session.isMissed) return
-    val text = when {
-        session.isMissed -> "Ratée le ${sayDate(on.date)}."
-        on.done.isEmpty() -> "Faite le ${sayDate(on.date)}, sans détail."
-        else -> "Faite le ${sayDate(on.date)}" + (session.shortfall(library)?.let { " : ${it.replace("/", " sur ").replace(" sér.", " séries")}." } ?: if (session.isLighter(library)) ", plus légère que prévu." else ", tout est passé.")
-    }
-    Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 10.dp)) {
-        Text(text, style = MaterialTheme.typography.labelLarge)
-        session.extras.forEach { Hint("En plus : ${library[it.exercise]?.name ?: "un exercice"}, ${describeDone(it)}") }
-    }
+    ListRow("${if (session.isDone) "Faite" else "Ratée"} le ${sayDate(on.date)}", "Ici, c'est ce qui était prévu", "Voir le suivi", modifier = Modifier.padding(bottom = 10.dp), onClick = onOpen)
 }
 
 @Composable
