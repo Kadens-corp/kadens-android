@@ -1,6 +1,8 @@
 # Journal des versions
 
-## Non publié
+## [1.2.1] - 2026-12-30
+
+Une nouvelle icône. Rien à changer sur le site.
 
 ### Modifié
 
