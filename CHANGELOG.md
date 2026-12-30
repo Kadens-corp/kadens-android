@@ -1,8 +1,8 @@
 # Journal des versions
 
-## [Non publié]
+## [1.2.0] - 2026-12-30
 
-Le plan et ce qui s'est passé ne se mélangent plus. Rien à changer sur le site.
+Le plan et ce qui s'est passé ne se mélangent plus, et on voit d'où viennent les écrans. Rien à changer sur le site.
 
 ### Ajouté
 
