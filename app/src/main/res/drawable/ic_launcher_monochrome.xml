@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icônes à thème : Android ne lit que la forme et choisit la teinte. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#000000" android:pathData="M41.94,36.7A6.43,6.43 0 0 1 47.98,32.43L56.42,32.42A0.46,0.46 0 0 1 56.87,33.02L53.07,45.18A0.27,0.27 0 0 1 53,45.28L31.02,68.44A0.2,0.2 0 0 1 30.69,68.24Z" />
+    <path android:fillColor="#000000" android:pathData="M29.21,75.6A0.8,0.8 0 0 1 28.63,74.26L49.74,52A0.4,0.4 0 0 1 50.03,51.88L62.35,51.88A3.18,3.18 0 0 0 65.34,49.78L66.59,46.33A3.18,3.18 0 0 0 63.6,42.07L57.61,42.07A0.4,0.4 0 0 1 57.23,41.56L59.99,32.73A0.46,0.46 0 0 1 60.43,32.4L69.65,32.4A9.94,9.94 0 0 1 79,45.71L75.65,54.99A9.94,9.94 0 0 1 66.31,61.55L55.62,61.55A0.53,0.53 0 0 0 55.24,61.71L43.75,73.58A6.63,6.63 0 0 1 38.99,75.6Z" />
+</vector>

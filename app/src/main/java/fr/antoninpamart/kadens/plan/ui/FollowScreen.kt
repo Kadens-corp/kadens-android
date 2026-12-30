@@ -115,7 +115,6 @@ private fun FollowLoad(week: Week, catalog: Catalog) {
                 val made = volume(done, library, activity)
                 if (planned.isNotEmpty() || made.isNotEmpty()) Total(made.ifEmpty { "0 km" }, "${activity.label}, ${planned.ifEmpty { "rien de" }} prévu", Kadens.of(activity))
             }
-            Hint("Plein : fait. Contour : à venir.")
         }
     }
 }

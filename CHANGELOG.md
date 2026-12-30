@@ -1,5 +1,12 @@
 # Journal des versions
 
+## Non publié
+
+### Modifié
+
+- Nouvelle icône : un P dessiné avec les pièces du K de Kadens Live, à la même échelle que les autres logos. Elle suit aussi les icônes à thème d'Android.
+- Le Suivi n'affiche plus la légende « Plein : fait. Contour : à venir. » à côté du bonhomme.
+
 ## [1.2.0] - 2026-12-30
 
 Le plan et ce qui s'est passé ne se mélangent plus, et on voit d'où viennent les écrans. Rien à changer sur le site.
